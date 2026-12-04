@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { 
   Activity, 
   Wifi, 
@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { ConnectionState } from '../../types/telemetry';
 import { AuthModal } from '../modals/AuthModal';
-import { getOperatorKey } from '../../utils/auth';
+import { checkSession } from '../../utils/auth';
 
 interface HeaderProps {
   connState: ConnectionState;
@@ -28,7 +28,21 @@ export const Header: React.FC<HeaderProps> = ({
   onAuthSaved
 }) => {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const hasKey = Boolean(getOperatorKey());
+  const [hasSession, setHasSession] = useState(false);
+
+  const refreshSession = useCallback(() => {
+    checkSession().then(status => setHasSession(status.authenticated));
+  }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const handleSaved = useCallback((authenticated: boolean) => {
+    setHasSession(authenticated);
+    if (onAuthSaved) onAuthSaved();
+  }, [onAuthSaved]);
+
   return (
     <header className="noc-header">
       <div className="noc-header-brand">
@@ -91,9 +105,9 @@ export const Header: React.FC<HeaderProps> = ({
 
         <button
           onClick={() => setIsAuthOpen(true)}
-          className={`noc-btn-icon ${hasKey ? 'active-key' : ''}`}
-          title={hasKey ? 'Operator Key configured in session' : 'Configure Operator API Key'}
-          style={hasKey ? { color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.4)' } : undefined}
+          className={`noc-btn-icon ${hasSession ? 'active-key' : ''}`}
+          title={hasSession ? 'Operator session active' : 'Sign in with the operator API key'}
+          style={hasSession ? { color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.4)' } : undefined}
           id="header-auth-btn"
         >
           <Key size={13} />
@@ -110,8 +124,11 @@ export const Header: React.FC<HeaderProps> = ({
 
       <AuthModal
         isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        onSaved={onAuthSaved}
+        onClose={() => {
+          setIsAuthOpen(false);
+          refreshSession();
+        }}
+        onSaved={handleSaved}
       />
     </header>
   );

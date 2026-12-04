@@ -192,7 +192,7 @@ export const HistoryPage: React.FC = () => {
   // Fetch coverage once on mount
   useEffect(() => {
     const headers = getAuthHeaders();
-    fetch(apiUrl('/api/analytics/coverage'), { headers })
+    fetch(apiUrl('/api/analytics/coverage'), { headers, credentials: 'include' })
       .then(r => r.json())
       .then(setCoverage)
       .catch(console.error);
@@ -203,7 +203,7 @@ export const HistoryPage: React.FC = () => {
     if (subPage !== 'charts') return;
     const headers = getAuthHeaders();
     setTsLoading(true);
-    fetch(apiUrl(`/api/analytics/timeseries?range=${range}`), { headers })
+    fetch(apiUrl(`/api/analytics/timeseries?range=${range}`), { headers, credentials: 'include' })
       .then(r => r.json())
       .then(setTimeseries)
       .catch(console.error)
@@ -215,7 +215,7 @@ export const HistoryPage: React.FC = () => {
     if (subPage !== 'report') return;
     const headers = getAuthHeaders();
     setReportLoading(true);
-    fetch(apiUrl(`/api/analytics/report?range=${range}`), { headers })
+    fetch(apiUrl(`/api/analytics/report?range=${range}`), { headers, credentials: 'include' })
       .then(r => r.json())
       .then(setReport)
       .catch(console.error)
@@ -230,7 +230,7 @@ export const HistoryPage: React.FC = () => {
     const ep = auditTab === 'network'
       ? apiUrl('/api/network/history?limit=200&order=desc')
       : apiUrl('/api/system/history?limit=200&order=desc');
-    fetch(ep, { headers })
+    fetch(ep, { headers, credentials: 'include' })
       .then(r => r.json())
       .then(d => setAuditRows(d.items || []))
       .catch(console.error)
@@ -316,11 +316,11 @@ export const HistoryPage: React.FC = () => {
               const headers = getAuthHeaders();
               if (subPage === 'charts') {
                 setTsLoading(true);
-                fetch(apiUrl(`/api/analytics/timeseries?range=${range}&_t=${ts}`), { headers })
+                fetch(apiUrl(`/api/analytics/timeseries?range=${range}&_t=${ts}`), { headers, credentials: 'include' })
                   .then(r => r.json()).then(setTimeseries).finally(() => setTsLoading(false));
               } else if (subPage === 'report') {
                 setReportLoading(true);
-                fetch(apiUrl(`/api/analytics/report?range=${range}&_t=${ts}`), { headers })
+                fetch(apiUrl(`/api/analytics/report?range=${range}&_t=${ts}`), { headers, credentials: 'include' })
                   .then(r => r.json()).then(setReport).finally(() => setReportLoading(false));
               }
             }}

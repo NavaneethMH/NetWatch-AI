@@ -15,7 +15,7 @@ NetWatch AI is a production-conscious, low-overhead network monitoring system en
 - **Packet & Protocol Analytics:** Lightweight Layer-3/4 packet metadata inspection (TCP, UDP, ICMP, DNS subsets) using Scapy (Npcap-supported) without storing payload contents.
 - **Alert State Machine & Health Scoring:** Deterministic severity levels (`INFO`, `WARNING`, `CRITICAL`), deduplication windows, and composite network health calculations.
 - **Autonomous SQLite WAL Persistence:** High-performance write-ahead logging with bounded retention and fast recovery.
-- **Production-Hardened Security:** Fail-closed operator key authentication (`X-NetWatch-Key`) in every environment, authenticated WebSocket stream, per-client rate limiting, CSRF origin checks on operator actions, single-worker PID locks, and strict CORS.
+- **Production-Hardened Security:** Fail-closed operator key authentication in every environment, HttpOnly session cookies, single-use WebSocket tickets, authenticated telemetry stream, per-client rate limiting, CSRF origin checks on operator actions, single-worker PID locks, and strict CORS.
 
 ---
 
@@ -72,19 +72,29 @@ Environment variables can be set directly, via deployment scripts, or through a 
 
 > **Security model — fail-closed.** Authentication is enforced in every environment. If `NETWATCH_API_KEY` is unset, all API requests and WebSocket connections are denied (HTTP 403). There is no development bypass. Only `/api/health`, `/docs`, `/openapi.json`, and `/` are public.
 
+The operator key is exchanged once for a signed, `HttpOnly` session cookie (`POST /api/auth/session`). JavaScript never reads or stores the key. The live WebSocket authenticates with that cookie on same-origin handshakes, or with a short-lived, single-use ticket (`POST /api/auth/ws-ticket`) that is passed as `?ticket=`. The raw key is never placed in a URL, so it cannot leak through proxy or access logs. Non-browser clients may still send the `X-NetWatch-Key` header directly.
+
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `NETWATCH_ENV` | `development` | `development` or `production`. In `production` the app refuses to boot without an API key. |
-| `NETWATCH_API_KEY` | *(unset — all access denied)* | Shared operator secret. Required for every API read/write and the WebSocket. Send it as the `X-NetWatch-Key` header (or `?key=` on the WebSocket). Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
-| `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. |
+| `NETWATCH_API_KEY` | *(unset — all access denied)* | Shared operator secret. Required for every API read/write and the WebSocket. The browser exchanges it for a session cookie; scripts may send it as `X-NetWatch-Key`. Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
+| `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. Credentialed requests require explicit origins. |
+| `NETWATCH_SESSION_TTL` | `28800` | Session cookie lifetime in seconds (8 hours). |
+| `NETWATCH_COOKIE_SAMESITE` | `strict` | Session cookie `SameSite` policy: `strict`, `lax`, or `none`. Use `none` only with HTTPS and `NETWATCH_COOKIE_SECURE=true`. |
+| `NETWATCH_COOKIE_SECURE` | *(auto)* | Force the `Secure` cookie flag. Auto-enabled for HTTPS requests when unset. |
+| `NETWATCH_WS_TICKET_TTL` | `30` | Lifetime of a single-use WebSocket ticket in seconds. |
 | `NETWATCH_RATE_LIMIT_MAX` | `120` | Max authenticated requests per client IP per window. |
 | `NETWATCH_RATE_LIMIT_WINDOW` | `60` | Rate-limit window in seconds. |
 | `NETWATCH_TRUST_PROXY` | `false` | Honor `X-Forwarded-For` / `X-Real-IP`. Enable only behind a trusted reverse proxy; otherwise clients could spoof their IP. |
 | `WS_MAX_CLIENTS` | `20` | Maximum concurrent WebSocket clients. |
 
-### Where the browser keeps the operator key
+### How the browser authenticates
 
-The web client stores the operator key in `sessionStorage` (key name `netwatch_operator_key`), not in `localStorage` or cookies. `sessionStorage` is scoped to a single tab and cleared when that tab closes, so the key does not survive across browser sessions and is never sent automatically by the browser on cross-site requests. It does persist across page reloads within the tab so the live WebSocket can reconnect without re-entry. Treat the key as a bearer credential: anyone with XSS on the page could read it, so do not embed untrusted HTML and rotate the key if a browser profile is shared or compromised.
+The web client never stores the operator key. Entering the key in the auth dialog calls `POST /api/auth/session`, which validates it and returns a signed `HttpOnly` cookie (`netwatch_session`). All subsequent API calls send that cookie automatically (`credentials: 'include'`), and `DELETE /api/auth/session` logs out. Because the cookie is `HttpOnly`, an XSS bug cannot read it; because it is `SameSite=strict` by default, it is not attached to cross-site requests.
+
+For the live WebSocket the client requests a short-lived ticket from `POST /api/auth/ws-ticket` and connects with `?ticket=...`. Tickets are single-use and expire after `NETWATCH_WS_TICKET_TTL` seconds, so a leaked URL is useless after one handshake. Same-origin browsers can also authenticate the handshake with the session cookie alone.
+
+If the frontend is served from a different origin than the API, set `VITE_API_BASE_URL` and add the frontend origin to `NETWATCH_CORS_ORIGINS`; credentialed CORS and `credentials: 'include'` are already enabled.
 
 ---
 

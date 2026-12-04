@@ -1,7 +1,12 @@
 """WebSocket Telemetry Endpoint (Phase 5)"""
-from typing import Optional
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from backend.core.config import settings
+from backend.core.security import (
+    SESSION_COOKIE_NAME,
+    consume_ws_ticket,
+    validate_header_key,
+    verify_session_token,
+)
 from backend.services.broadcaster import broadcaster
 from backend.services.system_service import system_service
 from backend.services.network_service import network_service
@@ -15,49 +20,55 @@ logger = logging.getLogger("netwatch.ws")
 router = APIRouter()
 
 
-def _validate_ws_key(websocket: WebSocket) -> bool:
-    """Validate X-NetWatch-Key from WebSocket query param or header.
-    Fail-closed: no configured key means deny all connections.
+def _validate_ws_auth(websocket: WebSocket) -> bool:
+    """Authorize a WebSocket handshake. Fail-closed.
+
+    Accepted credentials, in order:
+    1. A single-use ticket from ``POST /api/auth/ws-ticket`` (``?ticket=...``).
+       Browsers cannot set custom headers on WebSocket handshakes, and tickets
+       keep the long-lived operator key out of URLs and access logs.
+    2. The HttpOnly session cookie set by ``POST /api/auth/session``. Same-origin
+       handshakes send cookies automatically.
+    3. The ``X-NetWatch-Key`` header, for non-browser clients and test tooling.
+
+    The raw operator key is deliberately NOT accepted as a query parameter.
     """
-    configured_key = settings.API_KEY.strip()
-    if not configured_key:
+    if not settings.API_KEY.strip():
         logger.error("WebSocket connection rejected: NETWATCH_API_KEY is not configured.")
         return False
 
-    # Try query param first (browsers can't set custom headers on WebSocket), then header
-    provided_key = websocket.query_params.get("key") or websocket.headers.get("x-netwatch-key")
-    if not provided_key:
-        logger.warning("WebSocket connection rejected: missing X-NetWatch-Key.")
+    ticket = websocket.query_params.get("ticket")
+    if ticket:
+        if consume_ws_ticket(ticket):
+            return True
+        logger.warning("WebSocket connection rejected: invalid or expired ticket.")
         return False
 
-    if not hmac_compare(provided_key.strip(), configured_key):
-        logger.warning("WebSocket connection rejected: invalid X-NetWatch-Key.")
-        return False
-    return True
+    if verify_session_token(websocket.cookies.get(SESSION_COOKIE_NAME)):
+        return True
 
+    if validate_header_key(websocket.headers.get("x-netwatch-key")):
+        return True
 
-def hmac_compare(a: str, b: str) -> bool:
-    """Constant-time comparison wrapper."""
-    import hmac as _hmac
-    return _hmac.compare_digest(a, b)
+    logger.warning("WebSocket connection rejected: missing or invalid credentials.")
+    return False
 
 
 @router.websocket("/ws/telemetry")
-async def websocket_telemetry_endpoint(
-    websocket: WebSocket,
-    key: Optional[str] = Query(None, alias="key", description="Operator API key"),
-):
+async def websocket_telemetry_endpoint(websocket: WebSocket):
     """Real-time live telemetry stream.
-    Requires X-NetWatch-Key (via ?key= query param or header) before accepting.
+
+    Requires a valid session cookie, a single-use ticket, or the operator header
+    before the connection is accepted.
     """
-    if not _validate_ws_key(websocket):
+    if not _validate_ws_auth(websocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
         return
 
     accepted = await broadcaster.connect(websocket)
     if not accepted:
         return
-    
+
     # 1. Provide initial snapshot reusing the latest real sample_id if available
     try:
         latest = broadcaster.get_latest_payload()

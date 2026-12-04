@@ -35,7 +35,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary }) => {
       if (severityFilter !== 'ALL') url += `&severity=${severityFilter}`;
       
       const headers = getAuthHeaders();
-      const res = await fetch(url, { headers });
+      const res = await fetch(url, { headers, credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
         setAlerts(data.items || []);
@@ -58,7 +58,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary }) => {
     try {
       const res = await fetch(apiUrl(`/api/alerts/${alertId}/acknowledge`), {
         method: 'POST',
-        headers: getAuthHeaders()
+        headers: getAuthHeaders(),
+        credentials: 'include',
       });
       if (res.ok) {
         const data = await res.json();

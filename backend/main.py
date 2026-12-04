@@ -4,7 +4,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import asyncio
-import hmac
 import logging
 import os
 import sys
@@ -14,8 +13,9 @@ from backend.core.security import (
     _get_client_ip,
     build_auth_denied_response,
     check_rate_limit,
-    require_operator_auth,
+    request_is_authenticated,
 )
+from backend.api.auth import router as auth_router
 from backend.api.health import router as health_router
 from backend.api.system import router as system_router
 from backend.api.network import router as network_router
@@ -70,6 +70,11 @@ def _is_public_path(path: str) -> bool:
 
 def _is_state_changing_path(path: str) -> bool:
     return any(path.startswith(p) for p in _OPERATION_WRITE_PREFIXES)
+
+
+def _is_auth_path(path: str) -> bool:
+    """Auth routes are reachable without a session so login can happen."""
+    return path == "/api/auth" or path.startswith("/api/auth/")
 
 # ==============================================================================
 # SINGLE-WORKER ENFORCEMENT & ARCHITECTURE SPECIFICATION
@@ -185,7 +190,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Accept", "Authorization", "X-NetWatch-Key"],
 )
 
@@ -193,12 +198,15 @@ app.add_middleware(
 # ─── Authentication Middleware (fail-closed, all environments) ────────────────
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    """Enforces X-NetWatch-Key authentication on every HTTP request.
+    """Enforces operator authentication on every HTTP request.
 
     - Public paths (/, /api/health, /docs, /openapi.json) are exempt.
+    - Auth routes (/api/auth/*) are exempt so a browser can log in; those routes
+      perform their own authorization and rate limiting.
     - If NETWATCH_API_KEY is not configured, ALL requests are denied 403.
-    - Otherwise a valid X-NetWatch-Key header is required.
-    - State-changing methods on operator endpoints also require CSRF origin check.
+    - Otherwise the caller must present either a valid HttpOnly session cookie or
+      a valid X-NetWatch-Key header.
+    - State-changing methods on operator endpoints also require a CSRF origin check.
     """
     path = request.url.path
 
@@ -210,8 +218,12 @@ async def auth_middleware(request: Request, call_next):
     if _is_public_path(path):
         return await call_next(request)
 
+    # Login/logout/ticket issuance authenticate themselves.
+    if _is_auth_path(path):
+        return await call_next(request)
+
     # WebSocket upgrades cannot send custom headers from browsers; the WS endpoint
-    # performs its own authentication (via ?key= query param or header).
+    # performs its own authentication (session cookie, ticket, or header).
     if path.startswith("/ws/"):
         return await call_next(request)
 
@@ -223,17 +235,14 @@ async def auth_middleware(request: Request, call_next):
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
-    configured_key = settings.API_KEY.strip()
-    if not configured_key:
+    if not settings.API_KEY.strip():
         return build_auth_denied_response(
             "Access denied: server authorization key is not configured."
         )
 
-    # Require API key header
-    provided_key = request.headers.get("X-NetWatch-Key")
-    if not provided_key or not hmac.compare_digest(provided_key.strip(), configured_key):
+    if not request_is_authenticated(request):
         return build_auth_denied_response(
-            "Authentication required: missing or invalid X-NetWatch-Key header.",
+            "Authentication required: missing or invalid credentials.",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
@@ -260,6 +269,7 @@ async def auth_middleware(request: Request, call_next):
 
 
 # Mount API routers
+app.include_router(auth_router, prefix="/api", tags=["Authentication"])
 app.include_router(health_router, prefix="/api", tags=["Health"])
 app.include_router(system_router, prefix="/api", tags=["System Telemetry"])
 app.include_router(network_router, prefix="/api", tags=["Network Telemetry"])

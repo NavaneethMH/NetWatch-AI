@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiUrl, telemetryWebSocketUrl } from '../utils/api';
-import { getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders, getWsTicket } from '../utils/auth';
 import type { 
   SystemTelemetry, 
   NetworkThroughput, 
@@ -49,6 +49,7 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptRef = useRef<number>(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const connectingRef = useRef<boolean>(false);
   
   // Strict bounded ring-buffer for sample_id deduplication (max 150 items)
   const seenIdsSet = useRef<Set<string>>(new Set());
@@ -73,11 +74,11 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
     const headers = getAuthHeaders();
     try {
       const [sysRes, netRes, latRes, healthRes, alertRes] = await Promise.all([
-        fetch(apiUrl('/api/system/current'), { headers }),
-        fetch(apiUrl('/api/network/current'), { headers }),
-        fetch(apiUrl('/api/latency/current'), { headers }),
-        fetch(apiUrl('/api/health-score'), { headers }),
-        fetch(apiUrl('/api/alerts/summary'), { headers }),
+        fetch(apiUrl('/api/system/current'), { headers, credentials: 'include' }),
+        fetch(apiUrl('/api/network/current'), { headers, credentials: 'include' }),
+        fetch(apiUrl('/api/latency/current'), { headers, credentials: 'include' }),
+        fetch(apiUrl('/api/health-score'), { headers, credentials: 'include' }),
+        fetch(apiUrl('/api/alerts/summary'), { headers, credentials: 'include' }),
       ]);
       if (sysRes.ok) {
         const sys: SystemTelemetry = await sysRes.json();
@@ -104,14 +105,34 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
     }
   }, []);
 
-  const connectWebSocket = useCallback(() => {
+  const connectWebSocket = useCallback(async () => {
+    if (connectingRef.current) return;
     if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
+    connectingRef.current = true;
     setConnState('CONNECTING');
-    const socket = new WebSocket(telemetryWebSocketUrl());
+
+    // Fetch a single-use ticket so the operator key never appears in the WS URL.
+    // If ticket issuance fails (e.g. not signed in), fall back to the session
+    // cookie, which same-origin handshakes send automatically.
+    let ticket: string | null = null;
+    try {
+      ticket = await getWsTicket();
+    } catch {
+      ticket = null;
+    }
+
+    // A concurrent reconnect may have opened a socket while we awaited the ticket.
+    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+      connectingRef.current = false;
+      return;
+    }
+
+    const socket = new WebSocket(telemetryWebSocketUrl(ticket));
     wsRef.current = socket;
+    connectingRef.current = false;
 
     socket.onopen = () => {
       setConnState('LIVE');
@@ -209,7 +230,7 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
 
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = window.setTimeout(() => {
-        connectWebSocket();
+        void connectWebSocket();
       }, delay);
     };
 
@@ -226,7 +247,7 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
     wsRef.current = null;
     if (old) old.close();
     fetchInitialSnapshot();
-    connectWebSocket();
+    void connectWebSocket();
   }, [connectWebSocket, fetchInitialSnapshot]);
 
   useEffect(() => {
@@ -245,7 +266,7 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
 
   useEffect(() => {
     fetchInitialSnapshot();
-    connectWebSocket();
+    void connectWebSocket();
 
     return () => {
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);

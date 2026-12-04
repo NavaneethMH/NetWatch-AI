@@ -1,35 +1,140 @@
 /**
- * Operator API key storage for browser operations.
+ * Operator session helpers.
  *
- * The key is kept in `sessionStorage` (not `localStorage`, not a cookie):
- *   - scoped to a single tab and cleared when the tab closes,
- *   - survives reloads so the authenticated WebSocket can reconnect,
- *   - never sent automatically on cross-site requests (no CSRF surface).
- *
- * It is still a bearer credential: XSS could read it. Never render untrusted
- * HTML and rotate the key if a browser profile is shared or compromised.
- * If not present, returns null. Never stores secrets in bundles or build vars.
+ * The raw operator key is never persisted in the browser. It is exchanged once
+ * via `POST /api/auth/session` for a signed, HttpOnly session cookie that
+ * JavaScript cannot read (so XSS cannot exfiltrate it). WebSocket handshakes use
+ * short-lived, single-use tickets instead of placing the key in the URL, keeping
+ * secrets out of proxy logs, browser history, and referrer headers.
  */
-export function getOperatorKey(): string | null {
+import { apiUrl } from './api';
+
+export type AuthMethod = 'cookie' | 'header' | null;
+
+export interface SessionStatus {
+  authenticated: boolean;
+  authMethod: AuthMethod;
+  expiresIn: number | null;
+}
+
+const SESSION_ENDPOINT = '/api/auth/session';
+const WS_TICKET_ENDPOINT = '/api/auth/ws-ticket';
+
+const UNAUTHENTICATED: SessionStatus = {
+  authenticated: false,
+  authMethod: null,
+  expiresIn: null,
+};
+
+export class AuthError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'AuthError';
+    this.status = status;
+  }
+}
+
+function sessionStatusFrom(data: any): SessionStatus {
+  return {
+    authenticated: true,
+    authMethod: (data?.auth_method as AuthMethod) ?? null,
+    expiresIn: typeof data?.expires_in === 'number' ? data.expires_in : null,
+  };
+}
+
+async function readDetail(res: Response): Promise<string> {
   try {
-    return sessionStorage.getItem('netwatch_operator_key');
+    const body = await res.json();
+    if (typeof body?.detail === 'string') return body.detail;
+  } catch {
+    // Fall through to a generic message.
+  }
+  return `HTTP ${res.status}`;
+}
+
+/** Exchange the operator key for an HttpOnly session cookie. */
+export async function loginWithKey(key: string): Promise<SessionStatus> {
+  const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: key.trim() }),
+  });
+  if (!res.ok) {
+    throw new AuthError(await readDetail(res), res.status);
+  }
+  return sessionStatusFrom(await res.json());
+}
+
+/** Check whether the browser currently holds a valid session cookie. */
+export async function checkSession(): Promise<SessionStatus> {
+  try {
+    const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!res.ok) return UNAUTHENTICATED;
+    return sessionStatusFrom(await res.json());
+  } catch {
+    return UNAUTHENTICATED;
+  }
+}
+
+/**
+ * Validate a candidate key without creating a session.
+ * The explicit header is authoritative, so this works even while logged in.
+ */
+export async function checkKey(key: string): Promise<SessionStatus> {
+  const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+    method: 'GET',
+    credentials: 'include',
+    headers: { 'X-NetWatch-Key': key.trim() },
+  });
+  if (!res.ok) {
+    throw new AuthError(await readDetail(res), res.status);
+  }
+  return sessionStatusFrom(await res.json());
+}
+
+/** Clear the server-side session cookie (best effort). */
+export async function logout(): Promise<void> {
+  try {
+    await fetch(apiUrl(SESSION_ENDPOINT), {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+  } catch {
+    // Best effort: the local UI still treats the session as closed.
+  }
+}
+
+/**
+ * Obtain a short-lived, single-use ticket for the WebSocket handshake.
+ * Returns null when the caller is not authenticated or the request fails.
+ */
+export async function getWsTicket(): Promise<string | null> {
+  try {
+    const res = await fetch(apiUrl(WS_TICKET_ENDPOINT), {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.ticket === 'string' ? data.ticket : null;
   } catch {
     return null;
   }
 }
 
-export function setOperatorKey(key: string): void {
-  try {
-    sessionStorage.setItem('netwatch_operator_key', key);
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-}
-
+/**
+ * Kept for backwards compatibility with page-level fetches.
+ *
+ * Authentication now rides on the HttpOnly cookie, so no custom headers are
+ * required; browsers attach same-origin cookies automatically. Cross-origin
+ * deployments must enable credentialed CORS and send `credentials: 'include'`.
+ */
 export function getAuthHeaders(): HeadersInit {
-  const key = getOperatorKey();
-  if (key) {
-    return { 'X-NetWatch-Key': key };
-  }
   return {};
 }

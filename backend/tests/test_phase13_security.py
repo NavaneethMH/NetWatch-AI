@@ -18,11 +18,18 @@ Phase 13.1 Security Hardening Tests:
    - Operator write endpoints require the key
    - Unauthorized requests cannot consume the manual-scan cooldown
 
-3. WebSocket authentication:
-   - No configured key -> connection rejected (1008)
-   - Missing/invalid key -> connection rejected (1008)
+3. Session cookies and WebSocket tickets:
+   - Valid key -> HttpOnly session cookie -> authenticated reads
+   - Invalid key -> 401
+   - Logout clears the session
+   - WebSocket tickets are single-use and expire
 
-4. Rate limiting:
+4. WebSocket authentication:
+   - No configured key -> connection rejected (1008)
+   - Missing/invalid credentials -> connection rejected (1008)
+   - Valid header or ticket -> connection accepted
+
+5. Rate limiting:
    - Requests beyond the configured window limit are rejected
 """
 
@@ -36,6 +43,14 @@ from backend.core.config import settings
 client = TestClient(app)
 
 VALID_KEY = "secret-test-key-123"
+
+
+@pytest.fixture(autouse=True)
+def _clear_client_cookies():
+    """Prevent a session minted in one test from authenticating the next."""
+    client.cookies.clear()
+    yield
+    client.cookies.clear()
 
 
 # ─── 1. CORS Tests ────────────────────────────────────────────────────────────
@@ -226,7 +241,107 @@ def test_csrf_rejects_foreign_origin_on_state_change(monkeypatch):
     assert "csrf" in res.json()["detail"].lower()
 
 
-# ─── 3. WebSocket Authentication ──────────────────────────────────────────────
+# ─── 3. Session cookies & WebSocket tickets ───────────────────────────────────
+
+def test_session_login_sets_httponly_cookie_and_authenticates(monkeypatch):
+    """A valid key is exchanged for an HttpOnly cookie that authorizes reads."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    res = client.post("/api/auth/session", json={"api_key": VALID_KEY})
+    assert res.status_code == 200
+    assert res.json()["auth_method"] == "cookie"
+
+    set_cookie = res.headers.get("set-cookie", "").lower()
+    assert "netwatch_session=" in set_cookie
+    assert "httponly" in set_cookie
+    assert "samesite=strict" in set_cookie
+
+    # The cookie alone authorizes protected endpoints.
+    assert client.get("/api/system/current").status_code == 200
+    status = client.get("/api/auth/session")
+    assert status.status_code == 200
+    assert status.json()["authenticated"] is True
+    assert status.json()["auth_method"] == "cookie"
+
+
+def test_session_login_rejects_invalid_key(monkeypatch):
+    """An invalid key must not mint a session."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    res = client.post("/api/auth/session", json={"api_key": "definitely-wrong"})
+    assert res.status_code == 401
+    assert "netwatch_session=" not in res.headers.get("set-cookie", "")
+
+
+def test_session_logout_clears_access(monkeypatch):
+    """DELETE /api/auth/session revokes the browser session."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 200
+    assert client.get("/api/system/current").status_code == 200
+
+    assert client.delete("/api/auth/session").status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/system/current").status_code == 401
+
+
+def test_session_endpoint_validates_header_without_creating_session(monkeypatch):
+    """GET /api/auth/session treats an explicit header as authoritative."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    ok = client.get("/api/auth/session", headers={"X-NetWatch-Key": VALID_KEY})
+    assert ok.status_code == 200
+    assert ok.json()["auth_method"] == "header"
+
+    bad = client.get("/api/auth/session", headers={"X-NetWatch-Key": "wrong"})
+    assert bad.status_code == 401
+
+
+def test_ws_ticket_requires_authentication(monkeypatch):
+    """Tickets cannot be minted without a valid credential."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    assert client.post("/api/auth/ws-ticket").status_code == 401
+    assert client.post(
+        "/api/auth/ws-ticket", headers={"X-NetWatch-Key": "wrong"}
+    ).status_code == 401
+
+
+def test_ws_ticket_is_single_use(monkeypatch):
+    """A ticket authorizes exactly one handshake, then is rejected."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    res = client.post("/api/auth/ws-ticket", headers={"X-NetWatch-Key": VALID_KEY})
+    assert res.status_code == 200
+    ticket = res.json()["ticket"]
+    assert res.json()["expires_in"] > 0
+
+    with client.websocket_connect(f"/ws/telemetry?ticket={ticket}") as ws:
+        snapshot = ws.receive_json()
+        assert snapshot["type"] == "snapshot"
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/telemetry?ticket={ticket}") as ws:
+            ws.receive_text()
+
+
+def test_ws_ticket_expires(monkeypatch):
+    """Expired tickets fail closed."""
+    import time
+    import backend.core.security as security
+
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    ticket, _ = security.issue_ws_ticket()
+    # Force expiry without sleeping.
+    security._WS_TICKETS[ticket] = time.time() - 1
+
+    assert security.consume_ws_ticket(ticket) is False
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/telemetry?ticket={ticket}") as ws:
+            ws.receive_text()
+
+
+# ─── 4. WebSocket Authentication ──────────────────────────────────────────────
 
 def test_ws_rejected_without_configured_key(monkeypatch):
     """No configured key means the WebSocket is denied."""
@@ -237,8 +352,8 @@ def test_ws_rejected_without_configured_key(monkeypatch):
             ws.receive_text()
 
 
-def test_ws_rejected_missing_or_invalid_key(monkeypatch):
-    """Missing or invalid keys are rejected with a policy violation."""
+def test_ws_rejected_missing_or_invalid_credentials(monkeypatch):
+    """Missing or invalid credentials are rejected with a policy violation."""
     monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
 
     with pytest.raises(WebSocketDisconnect):
@@ -246,11 +361,37 @@ def test_ws_rejected_missing_or_invalid_key(monkeypatch):
             ws.receive_text()
 
     with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/ws/telemetry?key=wrong") as ws:
+        with client.websocket_connect("/ws/telemetry?ticket=wrong") as ws:
+            ws.receive_text()
+
+    # The raw operator key is NOT accepted in the URL anymore.
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/telemetry?key={VALID_KEY}") as ws:
             ws.receive_text()
 
 
-# ─── 4. Rate Limiting ─────────────────────────────────────────────────────────
+def test_ws_accepts_header_credential(monkeypatch):
+    """Non-browser clients can authenticate the handshake with the header."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    with client.websocket_connect(
+        "/ws/telemetry", headers={"X-NetWatch-Key": VALID_KEY}
+    ) as ws:
+        snapshot = ws.receive_json()
+        assert snapshot["type"] == "snapshot"
+
+
+def test_ws_accepts_session_cookie(monkeypatch):
+    """Same-origin browser handshakes authenticate with the session cookie."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 200
+    with client.websocket_connect("/ws/telemetry") as ws:
+        snapshot = ws.receive_json()
+        assert snapshot["type"] == "snapshot"
+
+
+# ─── 5. Rate Limiting ─────────────────────────────────────────────────────────
 
 def test_rate_limit_blocks_after_threshold(monkeypatch):
     """The sliding-window limiter rejects requests once the cap is reached."""

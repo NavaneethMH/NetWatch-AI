@@ -38,6 +38,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     setIsLoadingHistory(true);
     fetch(apiUrl(`/api/network/history?limit=${limit}&order=asc`), {
       headers: getAuthHeaders(),
+      credentials: 'include',
     })
       .then(res => res.json())
       .then(data => {

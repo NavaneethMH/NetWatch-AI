@@ -44,7 +44,9 @@ if not settings.API_KEY:
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limit_store():
-    """Isolate the in-memory rate limiter between tests."""
+    """Isolate the in-memory rate limiter and WS tickets between tests."""
     security._RATE_LIMIT_STORE.clear()
+    security._WS_TICKETS.clear()
     yield
     security._RATE_LIMIT_STORE.clear()
+    security._WS_TICKETS.clear()

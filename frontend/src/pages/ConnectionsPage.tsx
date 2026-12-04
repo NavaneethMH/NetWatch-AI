@@ -53,6 +53,7 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
 
       const res = await fetch(apiUrl(`/api/connections?${params.toString()}`), {
         headers: getAuthHeaders(),
+        credentials: 'include',
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);

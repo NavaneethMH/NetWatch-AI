@@ -34,8 +34,8 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary })
       setError(null);
       const headers = getAuthHeaders();
       const [curRes, histRes] = await Promise.all([
-        fetch(apiUrl('/api/protocols/current'), { headers }),
-        fetch(apiUrl('/api/protocols/history?limit=30'), { headers })
+        fetch(apiUrl('/api/protocols/current'), { headers, credentials: 'include' }),
+        fetch(apiUrl('/api/protocols/history?limit=30'), { headers, credentials: 'include' })
       ]);
 
       if (curRes.ok) {

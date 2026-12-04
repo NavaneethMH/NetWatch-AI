@@ -240,7 +240,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
       if (search) url += `&search=${encodeURIComponent(search)}`;
 
       const headers = getAuthHeaders();
-      const res = await fetch(url, { headers });
+      const res = await fetch(url, { headers, credentials: 'include' });
       if (res.ok) {
         const data: DeviceListResponse = await res.json();
         setDevices(data.items);
@@ -254,6 +254,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
     try {
       const res = await fetch(apiUrl('/api/devices/discovery/status'), {
         headers: getAuthHeaders(),
+        credentials: 'include',
       });
       if (res.ok) {
         const ds: DiscoveryStatus = await res.json();
@@ -288,7 +289,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
     setScanning(true);
     try {
       const headers = getAuthHeaders();
-      await fetch(apiUrl('/api/devices/scan'), { method: 'POST', headers });
+      await fetch(apiUrl('/api/devices/scan'), { method: 'POST', headers, credentials: 'include' });
       // Poll status until IDLE
       let attempts = 0;
       const poll = setInterval(async () => {
