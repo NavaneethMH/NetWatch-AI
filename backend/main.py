@@ -1,13 +1,21 @@
 """NetWatch AI Backend Entrypoint with Lifespan Management and Worker Enforcement"""
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import asyncio
+import hmac
 import logging
 import os
 import sys
 
 from backend.core.config import settings
+from backend.core.security import (
+    _get_client_ip,
+    build_auth_denied_response,
+    check_rate_limit,
+    require_operator_auth,
+)
 from backend.api.health import router as health_router
 from backend.api.system import router as system_router
 from backend.api.network import router as network_router
@@ -32,6 +40,36 @@ from backend.services.broadcaster import broadcaster
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("netwatch.main")
+
+# Paths that are publicly accessible without authentication
+_PUBLIC_PATHS = {
+    "/",
+    "/api/health",
+    "/docs",
+    "/openapi.json",
+    "/favicon.ico",
+}
+
+# Paths that require operator (write) auth — protected by require_operator_auth at route level
+_OPERATION_WRITE_PREFIXES = (
+    "/api/devices/scan",
+    "/api/alerts/",
+)
+
+# CSRF-protected state-changing methods
+_STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _is_public_path(path: str) -> bool:
+    if path in _PUBLIC_PATHS:
+        return True
+    if path.startswith("/docs") or path.startswith("/openapi") or path.startswith("/redoc"):
+        return True
+    return False
+
+
+def _is_state_changing_path(path: str) -> bool:
+    return any(path.startswith(p) for p in _OPERATION_WRITE_PREFIXES)
 
 # ==============================================================================
 # SINGLE-WORKER ENFORCEMENT & ARCHITECTURE SPECIFICATION
@@ -89,6 +127,18 @@ def check_single_worker_environment():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail-closed security check: refuse to boot in production without a key.
+    if not settings.API_KEY.strip():
+        if settings.ENVIRONMENT == "production":
+            raise RuntimeError(
+                "NETWATCH_API_KEY is not configured. Refusing to start in production "
+                "because all requests would be denied. Set NETWATCH_API_KEY."
+            )
+        logger.warning(
+            "NETWATCH_API_KEY is not configured. All API requests will be denied (403). "
+            "Set NETWATCH_API_KEY to enable access."
+        )
+
     # Enforce single worker check with stale PID protection
     check_single_worker_environment()
 
@@ -138,6 +188,76 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept", "Authorization", "X-NetWatch-Key"],
 )
+
+
+# ─── Authentication Middleware (fail-closed, all environments) ────────────────
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    """Enforces X-NetWatch-Key authentication on every HTTP request.
+
+    - Public paths (/, /api/health, /docs, /openapi.json) are exempt.
+    - If NETWATCH_API_KEY is not configured, ALL requests are denied 403.
+    - Otherwise a valid X-NetWatch-Key header is required.
+    - State-changing methods on operator endpoints also require CSRF origin check.
+    """
+    path = request.url.path
+
+    # Let CORS preflight requests through untouched.
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    # Skip auth for public paths
+    if _is_public_path(path):
+        return await call_next(request)
+
+    # WebSocket upgrades cannot send custom headers from browsers; the WS endpoint
+    # performs its own authentication (via ?key= query param or header).
+    if path.startswith("/ws/"):
+        return await call_next(request)
+
+    # Rate limit every authenticated request (per client IP).
+    client_ip = _get_client_ip(request)
+    if not check_rate_limit(client_ip):
+        return build_auth_denied_response(
+            "Rate limit exceeded. Try again later.",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+    configured_key = settings.API_KEY.strip()
+    if not configured_key:
+        return build_auth_denied_response(
+            "Access denied: server authorization key is not configured."
+        )
+
+    # Require API key header
+    provided_key = request.headers.get("X-NetWatch-Key")
+    if not provided_key or not hmac.compare_digest(provided_key.strip(), configured_key):
+        return build_auth_denied_response(
+            "Authentication required: missing or invalid X-NetWatch-Key header.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    # CSRF protection for state-changing requests on operator endpoints.
+    # Only enforce when the browser supplies Origin/Referer. Non-browser clients
+    # (curl, scripts, service integrations) authenticate with the secret header and
+    # cannot be driven by a victim's browser, so they are allowed without these headers.
+    if request.method in _STATE_CHANGING_METHODS and _is_state_changing_path(path):
+        origin = request.headers.get("origin")
+        referer = request.headers.get("referer")
+        if origin or referer:
+            allowed_origins = set(settings.CORS_ORIGINS)
+            origin_ok = origin in allowed_origins if origin else False
+            referer_ok = bool(referer) and any(
+                referer == o or referer.startswith(o + "/") for o in allowed_origins
+            )
+            if not origin_ok and not referer_ok:
+                return build_auth_denied_response(
+                    "CSRF check failed: request origin not allowed.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+
+    return await call_next(request)
+
 
 # Mount API routers
 app.include_router(health_router, prefix="/api", tags=["Health"])

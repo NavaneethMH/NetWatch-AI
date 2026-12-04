@@ -15,14 +15,14 @@ if exist "backend\netwatch.pid" (
 )
 
 :: 1. Launch Backend Server in new window
-echo [1/2] Starting Backend Server (FastAPI on http://127.0.0.1:8000)...
+echo [1/2] Starting Backend Server (FastAPI on 0.0.0.0:8000)...
 start "NetWatch AI - Backend" "%~dp0run_backend.bat"
 
 :: Wait 3 seconds
 ping -n 4 127.0.0.1 >nul
 
 :: 2. Launch Frontend Dev Server in new window
-echo [2/2] Starting Frontend Dev Server (Vite on http://localhost:5173)...
+echo [2/2] Starting Frontend Dev Server (Vite on 0.0.0.0:5173)...
 start "NetWatch AI - Frontend" "%~dp0run_frontend.bat"
 
 :: Wait 3 seconds
@@ -36,9 +36,11 @@ start http://localhost:5173
 echo.
 echo ========================================================
 echo   NetWatch AI servers have been launched!
-echo     - Backend:  http://127.0.0.1:8000
-echo     - Frontend: http://localhost:5173
+echo     - Local Dashboard:   http://localhost:5173
+echo     - Network Dashboard: http://192.168.31.155:5173
+echo     - Backend API:       http://localhost:8000
 echo.
+echo   Share http://192.168.31.155:5173 with devices on your Wi-Fi.
 echo   Keep both server windows open while using NetWatch AI.
 echo ========================================================
 echo.

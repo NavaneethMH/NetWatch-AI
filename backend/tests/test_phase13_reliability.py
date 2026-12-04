@@ -186,7 +186,12 @@ class TestScanRateLimit:
 class TestInformationDisclosure:
     def test_404_does_not_leak_internals(self):
         """404 responses return clean messages without internal filesystem paths or code structures."""
-        res = client.get("/api/nonexistent-route")
+        # Authenticate so the request reaches routing (unknown routes are 401
+        # without a key to avoid leaking route existence).
+        res = client.get(
+            "/api/nonexistent-route",
+            headers={"X-NetWatch-Key": settings.API_KEY},
+        )
         assert res.status_code == 404
         text = res.text
         assert "traceback" not in text.lower()

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiUrl } from '../utils/api';
+import { getAuthHeaders } from '../utils/auth';
 import { 
   Activity, 
   RefreshCw, 
@@ -31,9 +32,10 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary })
     try {
       setLoading(true);
       setError(null);
+      const headers = getAuthHeaders();
       const [curRes, histRes] = await Promise.all([
-        fetch(apiUrl('/api/protocols/current')),
-        fetch(apiUrl('/api/protocols/history?limit=30'))
+        fetch(apiUrl('/api/protocols/current'), { headers }),
+        fetch(apiUrl('/api/protocols/history?limit=30'), { headers })
       ]);
 
       if (curRes.ok) {

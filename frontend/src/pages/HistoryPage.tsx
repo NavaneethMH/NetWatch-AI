@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiUrl } from '../utils/api';
+import { getAuthHeaders } from '../utils/auth';
 import {
   AreaChart, Area, LineChart, Line, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -190,7 +191,8 @@ export const HistoryPage: React.FC = () => {
 
   // Fetch coverage once on mount
   useEffect(() => {
-    fetch(apiUrl('/api/analytics/coverage'))
+    const headers = getAuthHeaders();
+    fetch(apiUrl('/api/analytics/coverage'), { headers })
       .then(r => r.json())
       .then(setCoverage)
       .catch(console.error);
@@ -199,8 +201,9 @@ export const HistoryPage: React.FC = () => {
   // Fetch time-series when range changes
   useEffect(() => {
     if (subPage !== 'charts') return;
+    const headers = getAuthHeaders();
     setTsLoading(true);
-    fetch(apiUrl(`/api/analytics/timeseries?range=${range}`))
+    fetch(apiUrl(`/api/analytics/timeseries?range=${range}`), { headers })
       .then(r => r.json())
       .then(setTimeseries)
       .catch(console.error)
@@ -210,8 +213,9 @@ export const HistoryPage: React.FC = () => {
   // Fetch report when range changes
   useEffect(() => {
     if (subPage !== 'report') return;
+    const headers = getAuthHeaders();
     setReportLoading(true);
-    fetch(apiUrl(`/api/analytics/report?range=${range}`))
+    fetch(apiUrl(`/api/analytics/report?range=${range}`), { headers })
       .then(r => r.json())
       .then(setReport)
       .catch(console.error)
@@ -222,10 +226,11 @@ export const HistoryPage: React.FC = () => {
   useEffect(() => {
     if (subPage !== 'audit') return;
     setLoading(true);
+    const headers = getAuthHeaders();
     const ep = auditTab === 'network'
       ? apiUrl('/api/network/history?limit=200&order=desc')
       : apiUrl('/api/system/history?limit=200&order=desc');
-    fetch(ep)
+    fetch(ep, { headers })
       .then(r => r.json())
       .then(d => setAuditRows(d.items || []))
       .catch(console.error)
@@ -308,13 +313,14 @@ export const HistoryPage: React.FC = () => {
             className="noc-btn-secondary"
             onClick={() => {
               const ts = Date.now();
+              const headers = getAuthHeaders();
               if (subPage === 'charts') {
                 setTsLoading(true);
-                fetch(apiUrl(`/api/analytics/timeseries?range=${range}&_t=${ts}`))
+                fetch(apiUrl(`/api/analytics/timeseries?range=${range}&_t=${ts}`), { headers })
                   .then(r => r.json()).then(setTimeseries).finally(() => setTsLoading(false));
               } else if (subPage === 'report') {
                 setReportLoading(true);
-                fetch(apiUrl(`/api/analytics/report?range=${range}&_t=${ts}`))
+                fetch(apiUrl(`/api/analytics/report?range=${range}&_t=${ts}`), { headers })
                   .then(r => r.json()).then(setReport).finally(() => setReportLoading(false));
               }
             }}

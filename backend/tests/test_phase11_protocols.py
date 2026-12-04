@@ -33,6 +33,7 @@ PROJECT_ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+import os
 import unittest
 import time
 import uuid
@@ -58,7 +59,10 @@ from backend.database.models import ProtocolMetricModel
 class TestPhase11Protocols(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
+        cls.client = TestClient(
+            app,
+            headers={"X-NetWatch-Key": os.environ.get("NETWATCH_API_KEY", "test-suite-key")},
+        )
 
     def test_01_binary_packet_decoder(self):
         # 1. Synthesize IPv4 TCP packet (40 bytes total: 20 bytes IP, 20 bytes TCP)

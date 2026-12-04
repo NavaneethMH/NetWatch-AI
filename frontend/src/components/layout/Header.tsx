@@ -17,13 +17,15 @@ interface HeaderProps {
   activeInterface: string;
   lastSyncFormatted: string;
   onReconnect: () => void;
+  onAuthSaved?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   connState,
   activeInterface,
   lastSyncFormatted,
-  onReconnect
+  onReconnect,
+  onAuthSaved
 }) => {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const hasKey = Boolean(getOperatorKey());
@@ -109,6 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
       <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
+        onSaved={onAuthSaved}
       />
     </header>
   );

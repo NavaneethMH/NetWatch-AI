@@ -42,6 +42,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
     setOperatorKey('');
     setTestStatus('IDLE');
     setTestMessage('');
+    // Force the live stream to drop and re-render header state without the key.
+    if (onSaved) onSaved();
+    onClose();
   };
 
   const testKey = async () => {
@@ -52,19 +55,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
     }
     setTestStatus('TESTING');
     try {
-      const res = await fetch(apiUrl('/api/devices/scan'), {
-        method: 'POST',
+      // Use a non-mutating read endpoint so testing a key has no side effects.
+      const res = await fetch(apiUrl('/api/system/current'), {
+        method: 'GET',
         headers: { 'X-NetWatch-Key': apiKey.trim() }
       });
-      if (res.status === 200 || res.status === 429) {
+      if (res.status === 200) {
         setTestStatus('VALID');
-        setTestMessage(res.status === 429 ? 'Key validated! (Cooldown active)' : 'Key validated successfully!');
-      } else if (res.status === 401) {
+        setTestMessage('Key validated successfully!');
+      } else if (res.status === 401 || res.status === 403) {
         setTestStatus('INVALID');
-        setTestMessage('Authentication failed: Invalid operator key.');
-      } else {
+        setTestMessage(
+          res.status === 403
+            ? 'Access denied: the server may not have NETWATCH_API_KEY configured.'
+            : 'Authentication failed: invalid operator key.'
+        );
+      } else if (res.status === 429) {
         setTestStatus('VALID');
-        setTestMessage(`Server responded with HTTP ${res.status}.`);
+        setTestMessage('Key accepted, but the server is rate limiting requests.');
+      } else {
+        setTestStatus('INVALID');
+        setTestMessage(`Unexpected server response: HTTP ${res.status}.`);
       }
     } catch {
       setTestStatus('INVALID');

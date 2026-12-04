@@ -40,7 +40,6 @@ _last_manual_scan_ts: float = 0.0
 @router.post("/devices/scan")
 def trigger_scan(
     _auth: bool = Depends(require_operator_auth),
-    response: "Response" = None,  # type: ignore[assignment]
 ):
     """Manually trigger an immediate discovery scan.
 
@@ -49,7 +48,6 @@ def trigger_scan(
     Requires operator authorization when configured.
     """
     import time
-    from fastapi import Response
     from fastapi.responses import JSONResponse
 
     global _last_manual_scan_ts

@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Sequence
 
+from fastapi import HTTPException
 from backend.database.session import engine
 from backend.schemas.analytics import (
     AnalyticsCoverage,
@@ -80,6 +81,17 @@ def _raw_conn() -> sqlite3.Connection:
 
 # ─── Retention lookup ────────────────────────────────────────────────────────
 
+# Whitelist of allowed table names — prevents SQL injection via table interpolation.
+_ALLOWED_TABLES: frozenset[str] = frozenset({
+    "system_metrics",
+    "network_metrics",
+    "interface_metrics",
+    "latency_metrics",
+    "protocol_metrics",
+    "alerts",
+    "devices",
+})
+
 _RETENTION_MAP: dict[str, int] = {
     "system_metrics":   getattr(settings, "RETENTION_SYSTEM_SECONDS", 7 * 86400),
     "network_metrics":  getattr(settings, "RETENTION_NETWORK_SECONDS", 7 * 86400),
@@ -89,6 +101,11 @@ _RETENTION_MAP: dict[str, int] = {
     "alerts":           getattr(settings, "RETENTION_ALERT_SECONDS", 30 * 86400),
     "devices":          None,   # no expiry
 }
+
+# Sanity check: ensure all retention-map keys are in the allowlist at import time.
+for _tbl in _RETENTION_MAP:
+    if _tbl not in _ALLOWED_TABLES:
+        raise ValueError(f"Disallowed table name in _RETENTION_MAP: {_tbl}")
 
 
 # ─── Public API ──────────────────────────────────────────────────────────────
@@ -102,9 +119,12 @@ def get_coverage() -> AnalyticsCoverage:
     try:
         cur = conn.cursor()
         for table, retention in _RETENTION_MAP.items():
+            # Guard against SQL injection via table name (defense in depth).
+            if table not in _ALLOWED_TABLES:
+                raise ValueError(f"Disallowed table name: {table}")
             try:
                 cur.execute(
-                    f"SELECT COUNT(*), MIN(timestamp), MAX(timestamp) FROM {table}"  # noqa: S608
+                    f"SELECT COUNT(*), MIN(timestamp), MAX(timestamp) FROM {table}"  # nosec: table validated against _ALLOWED_TABLES
                 )
                 row = cur.fetchone()
                 count = row[0] or 0
@@ -155,6 +175,13 @@ def _resolve_window(range_key: str, from_ts: Optional[float], to_ts: Optional[fl
     }
     if from_ts is not None and to_ts is not None:
         return from_ts, to_ts
+    if from_ts is not None:
+        # Custom start with an implicit end of "now".
+        return from_ts, now
+    if to_ts is not None:
+        # Custom end with the preset range span preceding it.
+        span = _map.get(range_key, 86400)
+        return max(0.0, to_ts - span), to_ts
     if range_key == "all":
         # Check actual oldest record across all telemetry tables in db or default to retention policy
         retention_days = getattr(settings, "TELEMETRY_RETENTION_DAYS", 7)
@@ -175,12 +202,61 @@ def _resolve_window(range_key: str, from_ts: Optional[float], to_ts: Optional[fl
             oldest = row[0] if row else None
             conn.close()
             if oldest and oldest > 0:
-                return float(oldest), now
+                # Never widen beyond the global cap, even if retention is huge.
+                return max(float(oldest), now - _MAX_WINDOW_SECONDS), now
         except Exception:
             pass
+        max_span = min(max_span, _MAX_WINDOW_SECONDS)
         return now - max_span, now
     span = _map.get(range_key, 86400)
     return now - span, now
+
+
+# Hard upper bound on any explicit query window. Prevents a caller from
+# requesting a multi-decade range that would force a full-table scan.
+_MAX_WINDOW_SECONDS = 366 * 24 * 3600  # one year
+
+
+def _validate_window_args(
+    from_ts: Optional[float], to_ts: Optional[float]
+) -> tuple[Optional[float], Optional[float]]:
+    """Coerce and sanity-check caller-supplied timestamps.
+
+    Rejects non-numeric, non-finite (NaN/Inf) and negative values. Future
+    timestamps are allowed on purpose: querying an empty future window is a
+    legitimate way to prove that no data is fabricated.
+    """
+
+    def _coerce(value, label):
+        if value is None:
+            return None
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"{label} must be a number.")
+        if not math.isfinite(value) or value < 0:
+            raise HTTPException(status_code=400, detail=f"{label} is out of valid range.")
+        return value
+
+    from_ts = _coerce(from_ts, "from_ts")
+    to_ts = _coerce(to_ts, "to_ts")
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(status_code=400, detail="from_ts must be <= to_ts.")
+    return from_ts, to_ts
+
+
+def _resolve_and_guard_window(
+    range_key: str, from_ts: Optional[float], to_ts: Optional[float]
+) -> tuple[float, float]:
+    start, end = _resolve_window(range_key, from_ts, to_ts)
+    if end <= start:
+        raise HTTPException(status_code=400, detail="Invalid time window: end must be after start.")
+    if end - start > _MAX_WINDOW_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Requested window exceeds the maximum of {_MAX_WINDOW_SECONDS} seconds.",
+        )
+    return start, end
 
 
 def get_timeseries(
@@ -191,7 +267,20 @@ def get_timeseries(
     metrics: Optional[List[str]] = None,
 ) -> TimeSeriesResponse:
     """Return downsampled multi-metric time-series for the requested window."""
-    start, end = _resolve_window(range_key, from_ts, to_ts)
+    # ─── Input validation (DoS protection) ───────────────────────────────────
+    # bucket_seconds: must be positive, capped to prevent excessive buckets
+    if bucket_seconds is not None:
+        try:
+            bucket_seconds = int(bucket_seconds)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="bucket_seconds must be an integer.")
+        if bucket_seconds < 10:
+            raise HTTPException(status_code=400, detail="bucket_seconds must be >= 10.")
+        if bucket_seconds > 86400:
+            bucket_seconds = 86400
+
+    from_ts, to_ts = _validate_window_args(from_ts, to_ts)
+    start, end = _resolve_and_guard_window(range_key, from_ts, to_ts)
     window_span = end - start
 
     if bucket_seconds is None:
@@ -199,8 +288,19 @@ def get_timeseries(
         # Auto-scale: aim for ~120 buckets max
         ideal = max(10, int(window_span / 120))
         bucket_seconds = max(bucket_seconds, ideal)
+    else:
+        # Even an explicit bucket must not explode the response/working set.
+        # Keep the floor at 10s so the earlier minimum is never undercut.
+        bucket_seconds = max(bucket_seconds, int(window_span / 2000), 10)
 
     want = set(metrics) if metrics else {"network", "system", "latency", "protocol"}
+    allowed_metrics = {"network", "system", "latency", "protocol"}
+    invalid = want - allowed_metrics
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid metrics: {sorted(invalid)}. Allowed: {sorted(allowed_metrics)}",
+        )
 
     conn = _raw_conn()
     try:
@@ -343,7 +443,9 @@ def get_report(
     to_ts: Optional[float] = None,
 ) -> AnalyticsReport:
     """Return aggregated stats for the selected window."""
-    start, end = _resolve_window(range_key, from_ts, to_ts)
+    # ─── Input validation (DoS protection) ───────────────────────────────────
+    from_ts, to_ts = _validate_window_args(from_ts, to_ts)
+    start, end = _resolve_and_guard_window(range_key, from_ts, to_ts)
     window_span = end - start
 
     conn = _raw_conn()

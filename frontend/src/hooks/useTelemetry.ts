@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiUrl, telemetryWebSocketUrl } from '../utils/api';
+import { getAuthHeaders } from '../utils/auth';
 import type { 
   SystemTelemetry, 
   NetworkThroughput, 
@@ -69,13 +70,14 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
   }, []);
 
   const fetchInitialSnapshot = useCallback(async () => {
+    const headers = getAuthHeaders();
     try {
       const [sysRes, netRes, latRes, healthRes, alertRes] = await Promise.all([
-        fetch(apiUrl('/api/system/current')),
-        fetch(apiUrl('/api/network/current')),
-        fetch(apiUrl('/api/latency/current')),
-        fetch(apiUrl('/api/health-score')),
-        fetch(apiUrl('/api/alerts/summary'))
+        fetch(apiUrl('/api/system/current'), { headers }),
+        fetch(apiUrl('/api/network/current'), { headers }),
+        fetch(apiUrl('/api/latency/current'), { headers }),
+        fetch(apiUrl('/api/health-score'), { headers }),
+        fetch(apiUrl('/api/alerts/summary'), { headers }),
       ]);
       if (sysRes.ok) {
         const sys: SystemTelemetry = await sysRes.json();
@@ -185,9 +187,21 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
       }
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
+      // Ignore close events from a socket that has already been replaced.
+      // Without this guard, reconnect()'s explicit close would null out the new
+      // socket reference and schedule a duplicate connection.
+      if (wsRef.current !== socket) return;
+
       setConnState('OFFLINE');
       wsRef.current = null;
+
+      // 1008 = policy violation (auth rejected). Don't hammer the server with
+      // reconnect attempts when the key is missing/invalid; the user must save
+      // a key (which triggers an explicit reconnect) or press reconnect.
+      if (event.code === 1008) {
+        return;
+      }
 
       const attempt = reconnectAttemptRef.current;
       const delay = Math.min(10000, 1000 * Math.pow(2, attempt));
@@ -200,15 +214,20 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
     };
 
     socket.onerror = () => {
-      socket.close();
+      if (wsRef.current === socket) socket.close();
     };
   }, [isDuplicateSample, maxLivePoints]);
 
   const reconnect = useCallback(() => {
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-    if (wsRef.current) wsRef.current.close();
+    // Detach the old socket before closing so its onclose handler is ignored,
+    // then refresh the REST snapshot and open a fresh authenticated stream.
+    const old = wsRef.current;
+    wsRef.current = null;
+    if (old) old.close();
+    fetchInitialSnapshot();
     connectWebSocket();
-  }, [connectWebSocket]);
+  }, [connectWebSocket, fetchInitialSnapshot]);
 
   useEffect(() => {
     const watchdog = setInterval(() => {

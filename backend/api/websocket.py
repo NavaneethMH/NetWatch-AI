@@ -1,5 +1,7 @@
 """WebSocket Telemetry Endpoint (Phase 5)"""
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from typing import Optional
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
+from backend.core.config import settings
 from backend.services.broadcaster import broadcaster
 from backend.services.system_service import system_service
 from backend.services.network_service import network_service
@@ -12,12 +14,46 @@ import logging
 logger = logging.getLogger("netwatch.ws")
 router = APIRouter()
 
-@router.websocket("/ws/telemetry")
-async def websocket_telemetry_endpoint(websocket: WebSocket):
-    """Real-time live telemetry stream.
-    Accepts client connection, immediately sends the latest genuine cached snapshot (or current state)
-    with type='snapshot' and reuses the real sample_id, then streams live updates.
+
+def _validate_ws_key(websocket: WebSocket) -> bool:
+    """Validate X-NetWatch-Key from WebSocket query param or header.
+    Fail-closed: no configured key means deny all connections.
     """
+    configured_key = settings.API_KEY.strip()
+    if not configured_key:
+        logger.error("WebSocket connection rejected: NETWATCH_API_KEY is not configured.")
+        return False
+
+    # Try query param first (browsers can't set custom headers on WebSocket), then header
+    provided_key = websocket.query_params.get("key") or websocket.headers.get("x-netwatch-key")
+    if not provided_key:
+        logger.warning("WebSocket connection rejected: missing X-NetWatch-Key.")
+        return False
+
+    if not hmac_compare(provided_key.strip(), configured_key):
+        logger.warning("WebSocket connection rejected: invalid X-NetWatch-Key.")
+        return False
+    return True
+
+
+def hmac_compare(a: str, b: str) -> bool:
+    """Constant-time comparison wrapper."""
+    import hmac as _hmac
+    return _hmac.compare_digest(a, b)
+
+
+@router.websocket("/ws/telemetry")
+async def websocket_telemetry_endpoint(
+    websocket: WebSocket,
+    key: Optional[str] = Query(None, alias="key", description="Operator API key"),
+):
+    """Real-time live telemetry stream.
+    Requires X-NetWatch-Key (via ?key= query param or header) before accepting.
+    """
+    if not _validate_ws_key(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+        return
+
     accepted = await broadcaster.connect(websocket)
     if not accepted:
         return

@@ -20,6 +20,9 @@ Covers:
 import sys, os, time, uuid
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
+# Authentication is fail-closed; provide a deterministic key when run standalone.
+os.environ.setdefault("NETWATCH_API_KEY", "test-suite-key")
+
 PASS = []
 FAIL = []
 
@@ -345,7 +348,11 @@ check('cadence: no separate timer thread for alert evaluation',
 print('\n== 11+12. Alert & Health-Score APIs ==')
 from fastapi.testclient import TestClient
 from backend.main import app
-client = TestClient(app, raise_server_exceptions=False)
+client = TestClient(
+    app,
+    raise_server_exceptions=False,
+    headers={"X-NetWatch-Key": os.environ.get("NETWATCH_API_KEY", "test-suite-key")},
+)
 r = client.get('/api/alerts/summary')
 check('api: GET /api/alerts/summary -> 200', r.status_code == 200, r.text[:80])
 if r.status_code == 200:

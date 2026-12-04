@@ -1,4 +1,6 @@
 
+import { getOperatorKey } from './auth';
+
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '')
     .trim()
     .replace(/\/+$/, '');
@@ -15,5 +17,7 @@ export function telemetryWebSocketUrl(): string {
         .replace(/^https:/i, 'wss:')
         .replace(/^http:/i, 'ws:');
 
-    return `${websocketBase}/ws/telemetry`;
+    const key = getOperatorKey();
+    const separator = websocketBase.includes('?') ? '&' : '?';
+    return `${websocketBase}/ws/telemetry${separator}key=${encodeURIComponent(key ?? '')}`;
 }

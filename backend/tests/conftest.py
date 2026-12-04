@@ -1,0 +1,50 @@
+# -*- coding: utf-8 -*-
+"""Shared pytest configuration for the NetWatch backend test-suite.
+
+Authentication is fail-closed in every environment, so tests that exercise the
+HTTP API must present a valid operator key. We install a deterministic test key
+before any application module is imported, and expose it via ``TEST_API_KEY`` /
+``AUTH_HEADERS`` for test modules that build their own ``TestClient``.
+
+The rate-limit store is cleared between tests so request volume in one test
+cannot leak into the next and produce spurious 429 responses.
+"""
+import os
+
+# Must be set before `backend.core.config` is imported anywhere.
+os.environ.setdefault("NETWATCH_API_KEY", "test-suite-key")
+os.environ.setdefault("NETWATCH_ENV", "development")
+
+TEST_API_KEY = os.environ["NETWATCH_API_KEY"]
+AUTH_HEADERS = {"X-NetWatch-Key": TEST_API_KEY}
+
+# These modules are standalone verification scripts (they execute at import time
+# and/or require a separately running live server), not pytest suites. Keep them
+# runnable directly (`python backend/tests/<file>.py`) without breaking
+# `pytest backend/tests`.
+collect_ignore = [
+    "test_phase8_exitgate.py",
+    "test_phase8_exitgate_src.py",
+    "test_phase9_exitgate.py",
+    "test_phase10_exitgate.py",
+    "test_phase11_exitgate.py",
+    "test_live_server.py",
+]
+
+import pytest  # noqa: E402
+
+from backend.core.config import settings  # noqa: E402
+import backend.core.security as security  # noqa: E402
+
+# Keep the runtime settings object aligned with the env var, even if a test
+# module imported the app before this conftest was evaluated.
+if not settings.API_KEY:
+    settings.API_KEY = TEST_API_KEY
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limit_store():
+    """Isolate the in-memory rate limiter between tests."""
+    security._RATE_LIMIT_STORE.clear()
+    yield
+    security._RATE_LIMIT_STORE.clear()

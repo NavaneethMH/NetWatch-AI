@@ -92,6 +92,11 @@ def acknowledge_alert(
     alert = alert_repo.acknowledge_alert(db, identifier, now_ts, now_iso)
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if alert.status == "RESOLVED":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot acknowledge a resolved alert. The condition has already cleared.",
+        )
     return AlertAcknowledgeResponse(
         success=True,
         message=f"Alert {alert.type} ({alert.alert_id}) acknowledged successfully",

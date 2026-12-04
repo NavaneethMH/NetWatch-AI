@@ -26,6 +26,7 @@ Verifies:
 5. Regressions:
    - Phase 1-9 schemas, collectors, alerts, and device endpoints remain intact.
 """
+import os
 import unittest
 import time
 from fastapi.testclient import TestClient
@@ -39,7 +40,10 @@ from backend.schemas.connection import ConnectionItem, ConnectionSummary, Connec
 class TestPhase10Connections(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
+        cls.client = TestClient(
+            app,
+            headers={"X-NetWatch-Key": os.environ.get("NETWATCH_API_KEY", "test-suite-key")},
+        )
 
     def test_01_collector_scan_live_host(self):
         collector = ConnectionCollector()

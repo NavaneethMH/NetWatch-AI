@@ -34,7 +34,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary }) => {
       if (statusFilter !== 'ALL') url += `&status=${statusFilter}`;
       if (severityFilter !== 'ALL') url += `&severity=${severityFilter}`;
       
-      const res = await fetch(url);
+      const headers = getAuthHeaders();
+      const res = await fetch(url, { headers });
       if (res.ok) {
         const data = await res.json();
         setAlerts(data.items || []);

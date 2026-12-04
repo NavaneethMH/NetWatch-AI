@@ -4,6 +4,15 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Load a project-root .env file when present. Real process environment variables
+# always win (override=False), so deployments can still inject secrets directly.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(BASE_DIR / ".env", override=False)
+except ImportError:  # python-dotenv is optional at runtime
+    pass
+
 class Settings:
     PROJECT_NAME: str = "NetWatch AI"
     VERSION: str = "1.0.0"
@@ -97,7 +106,7 @@ class Settings:
         self.ENVIRONMENT = os.getenv("NETWATCH_ENV", "development").lower()
         self.API_KEY = os.getenv("NETWATCH_API_KEY", "")
 
-        cors_raw = os.getenv("CORS_ORIGINS", "")
+        cors_raw = os.getenv("NETWATCH_CORS_ORIGINS") or os.getenv("CORS_ORIGINS", "")
         if cors_raw.strip():
             self.CORS_ORIGINS = [orig.strip() for orig in cors_raw.split(",") if orig.strip()]
         else:

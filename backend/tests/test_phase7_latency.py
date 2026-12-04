@@ -11,11 +11,14 @@ Verifies all 10 user requirements:
 9. Stale/unreachable states exposed honestly
 10. Probe is persisted exactly once per probe execution
 """
+import os
 import time
 import subprocess
 from fastapi.testclient import TestClient
 
 from backend.main import app
+
+_AUTH_HEADERS = {"X-NetWatch-Key": os.environ.get("NETWATCH_API_KEY", "test-suite-key")}
 from backend.core.config import settings
 from backend.database.session import SessionLocal
 from backend.database.models import LatencyMetricModel
@@ -77,7 +80,7 @@ def test_4_failure_does_not_interrupt_system_network_telemetry():
     assert snap.latency_last_ms is None
 
     # Telemetry storage worker tick executes normally without crashing
-    with TestClient(app) as client:
+    with TestClient(app, headers=_AUTH_HEADERS) as client:
         res_sys = client.get("/api/system/current")
         assert res_sys.status_code == 200
         res_net = client.get("/api/network/current")
@@ -88,7 +91,7 @@ def test_4_failure_does_not_interrupt_system_network_telemetry():
 
 def test_5_browser_count_does_not_increase_probe_frequency():
     """Verify that multiple API requests or WebSocket clients read cached snapshot without spawning pings."""
-    with TestClient(app) as client:
+    with TestClient(app, headers=_AUTH_HEADERS) as client:
         t0 = time.time()
         # Fire 20 rapid requests to /api/latency/current
         responses = [client.get("/api/latency/current") for _ in range(20)]
@@ -108,7 +111,7 @@ def test_6_and_7_sqlite_persistence_restart_and_history_api():
         assert len(rows) > 0
         latest_row = rows[0]
         
-        with TestClient(app) as client:
+        with TestClient(app, headers=_AUTH_HEADERS) as client:
             res = client.get("/api/latency/history?limit=10&order=desc")
             assert res.status_code == 200
             data = res.json()
@@ -142,7 +145,7 @@ def test_6_and_7_sqlite_persistence_restart_and_history_api():
 
 def test_8_websocket_stream_includes_latency_snapshot():
     """Verify WebSocket /ws/telemetry stream includes genuine latency field."""
-    with TestClient(app) as client:
+    with TestClient(app, headers=_AUTH_HEADERS) as client:
         with client.websocket_connect("/ws/telemetry") as ws:
             # 1. Initial snapshot
             snapshot = ws.receive_json()

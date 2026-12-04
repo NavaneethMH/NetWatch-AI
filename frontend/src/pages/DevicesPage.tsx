@@ -239,7 +239,8 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
       if (statusFilter !== 'ALL') url += `&status=${statusFilter}`;
       if (search) url += `&search=${encodeURIComponent(search)}`;
 
-      const res = await fetch(url);
+      const headers = getAuthHeaders();
+      const res = await fetch(url, { headers });
       if (res.ok) {
         const data: DeviceListResponse = await res.json();
         setDevices(data.items);
@@ -251,7 +252,9 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
   // ── Fetch discovery status ──
   const fetchDiscoveryStatus = useCallback(async () => {
     try {
-      const res = await fetch(apiUrl('/api/devices/discovery/status'));
+      const res = await fetch(apiUrl('/api/devices/discovery/status'), {
+        headers: getAuthHeaders(),
+      });
       if (res.ok) {
         const ds: DiscoveryStatus = await res.json();
         setDiscoveryStatus(ds);

@@ -40,6 +40,7 @@ export const App: React.FC = () => {
         activeInterface={activeInterfaceName}
         lastSyncFormatted={lastSyncFormatted}
         onReconnect={reconnect}
+        onAuthSaved={reconnect}
       />
 
       {/* 2. Main Body: Sidebar Navigation + Dynamic Page View */}

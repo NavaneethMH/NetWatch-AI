@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { apiUrl } from '../utils/api';
+import { getAuthHeaders } from '../utils/auth';
 import { 
   GitCommit, 
   Search, 
@@ -50,7 +51,9 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
       if (search.trim()) params.append('search', search.trim());
       params.append('limit', '500');
 
-      const res = await fetch(apiUrl(`/api/connections?${params.toString()}`));
+      const res = await fetch(apiUrl(`/api/connections?${params.toString()}`), {
+        headers: getAuthHeaders(),
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }

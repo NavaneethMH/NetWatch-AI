@@ -15,7 +15,7 @@ NetWatch AI is a production-conscious, low-overhead network monitoring system en
 - **Packet & Protocol Analytics:** Lightweight Layer-3/4 packet metadata inspection (TCP, UDP, ICMP, DNS subsets) using Scapy (Npcap-supported) without storing payload contents.
 - **Alert State Machine & Health Scoring:** Deterministic severity levels (`INFO`, `WARNING`, `CRITICAL`), deduplication windows, and composite network health calculations.
 - **Autonomous SQLite WAL Persistence:** High-performance write-ahead logging with bounded retention and fast recovery.
-- **Production-Hardened Security:** Fail-closed production mode, operator key authentication (`X-NetWatch-Key`), single-worker PID locks, rate-limiting cooldowns, and strict CORS.
+- **Production-Hardened Security:** Fail-closed operator key authentication (`X-NetWatch-Key`) in every environment, authenticated WebSocket stream, per-client rate limiting, CSRF origin checks on operator actions, single-worker PID locks, and strict CORS.
 
 ---
 
@@ -68,13 +68,23 @@ Open `http://localhost:5173` in your browser.
 
 ## Operational Configuration
 
-Environment variables can be set directly or via deployment scripts:
+Environment variables can be set directly, via deployment scripts, or through a local `.env` file (see [`.env.example`](.env.example)).
+
+> **Security model — fail-closed.** Authentication is enforced in every environment. If `NETWATCH_API_KEY` is unset, all API requests and WebSocket connections are denied (HTTP 403). There is no development bypass. Only `/api/health`, `/docs`, `/openapi.json`, and `/` are public.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `NETWATCH_ENV` | `development` | Set to `production` to enforce strict security and fail-closed checks. |
-| `NETWATCH_API_KEY` | *(dev fallback)* | Required secret key for privileged actions (manual LAN scans, acknowledging alerts). |
-| `NETWATCH_CORS_ORIGINS` | `http://127.0.0.1:8000,http://localhost:8000` | Comma-separated list of allowed origins. Wildcards (`*`) are disallowed in production. |
+| `NETWATCH_ENV` | `development` | `development` or `production`. In `production` the app refuses to boot without an API key. |
+| `NETWATCH_API_KEY` | *(unset — all access denied)* | Shared operator secret. Required for every API read/write and the WebSocket. Send it as the `X-NetWatch-Key` header (or `?key=` on the WebSocket). Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
+| `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. |
+| `NETWATCH_RATE_LIMIT_MAX` | `120` | Max authenticated requests per client IP per window. |
+| `NETWATCH_RATE_LIMIT_WINDOW` | `60` | Rate-limit window in seconds. |
+| `NETWATCH_TRUST_PROXY` | `false` | Honor `X-Forwarded-For` / `X-Real-IP`. Enable only behind a trusted reverse proxy; otherwise clients could spoof their IP. |
+| `WS_MAX_CLIENTS` | `20` | Maximum concurrent WebSocket clients. |
+
+### Where the browser keeps the operator key
+
+The web client stores the operator key in `sessionStorage` (key name `netwatch_operator_key`), not in `localStorage` or cookies. `sessionStorage` is scoped to a single tab and cleared when that tab closes, so the key does not survive across browser sessions and is never sent automatically by the browser on cross-site requests. It does persist across page reloads within the tab so the live WebSocket can reconnect without re-entry. Treat the key as a bearer credential: anyone with XSS on the page could read it, so do not embed untrusted HTML and rotate the key if a browser profile is shared or compromised.
 
 ---
 
