@@ -41,6 +41,13 @@ import backend.core.security as security  # noqa: E402
 if not settings.API_KEY:
     settings.API_KEY = TEST_API_KEY
 
+# A developer's local backend/.env is loaded into os.environ by config import.
+# Tests must not depend on it: drop the CORS variables so config-parsing tests
+# observe only what they set themselves. ``settings.CORS_ORIGINS`` is already
+# materialised for the running app, so the middleware keeps its configured list.
+os.environ.pop("NETWATCH_CORS_ORIGINS", None)
+os.environ.pop("CORS_ORIGINS", None)
+
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limit_store():
