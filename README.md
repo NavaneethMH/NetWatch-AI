@@ -52,9 +52,14 @@ source venv/bin/activate
 # Install dependencies
 pip install -r backend/requirements.txt
 
+# Create backend/.env with a generated operator key (required: auth is fail-closed)
+python -c "import secrets; open('backend/.env','a',encoding='utf-8').write('NETWATCH_API_KEY=' + secrets.token_urlsafe(32) + '\n')"
+
 # Run backend server
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
+
+The generated key is printed nowhere by that command; read it back from `backend/.env` (or generate and print one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`). Paste it into the dashboard's key dialog to sign in.
 
 ### 3. Frontend Setup
 ```bash
@@ -68,7 +73,7 @@ Open `http://localhost:5173` in your browser.
 
 ## Operational Configuration
 
-Environment variables can be set directly, via deployment scripts, or through a local `.env` file (see [`.env.example`](.env.example)).
+Environment variables can be set directly, via deployment scripts, or through a local `backend/.env` file (the backend loads `backend/.env`, not the repository root; see [`.env.example`](.env.example) for the template). Real process environment variables always take precedence over the file.
 
 > **Security model — fail-closed.** Authentication is enforced in every environment. If `NETWATCH_API_KEY` is unset, all API requests and WebSocket connections are denied (HTTP 403). There is no development bypass. Only `/api/health`, `/docs`, `/openapi.json`, and `/` are public.
 
