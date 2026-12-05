@@ -1589,3 +1589,35 @@ code, pre, .mono {
   letter-spacing: 0.06em;
   margin-bottom: 4px;
 }
+.analytics-pie-legend {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 130px;
+  font-size: 11px;
+}
+
+.analytics-pie-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.analytics-pie-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.analytics-pie-name {
+  color: var(--text-muted);
+}
+
+.analytics-pie-pct {
+  margin-left: auto;
+  color: var(--text-main);
+}
