@@ -541,3 +541,105 @@
   letter-spacing: 0.04em;
   color: var(--text-dim);
 }
+
+/* ── Security page ──────────────────────────────────────────────────────── */
+
+.noc-sec-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  max-width: 72ch;
+}
+
+.noc-sec-text code,
+.noc-sec-settings code {
+  font-size: 12px;
+  color: var(--text-main);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 1px 5px;
+}
+
+.noc-sec-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 24px;
+}
+
+.noc-sec-facts dt {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+
+.noc-sec-facts dd {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.noc-sec-on  { color: var(--status-ok) !important; }
+.noc-sec-off { color: var(--status-warning) !important; }
+
+.noc-sec-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.noc-sec-confirm {
+  margin-top: 12px;
+}
+
+.noc-sec-confirm p {
+  color: var(--text-main);
+}
+
+.noc-sec-confirm .noc-sec-actions {
+  margin-top: 10px;
+}
+
+.noc-sec-settings {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.noc-sec-setting {
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) 1fr;
+  gap: 6px 20px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+
+.noc-sec-setting dd {
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.noc-sec-setting dt code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .noc-sec-setting {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Sidebar security entry: signed-in state shown as a quiet tone badge. */
+.noc-nav-status {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  color: var(--tone);
+  background: var(--tone-bg);
+  border: 1px solid var(--tone-border);
+}

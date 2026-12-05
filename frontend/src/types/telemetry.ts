@@ -249,7 +249,7 @@ export interface ChartDataPoint {
   status: string;
 }
 
-export type ActivePage = 'overview' | 'network' | 'interfaces' | 'history' | 'devices' | 'alerts' | 'connections' | 'protocols' | 'insights';
+export type ActivePage = 'overview' | 'network' | 'interfaces' | 'history' | 'devices' | 'alerts' | 'connections' | 'protocols' | 'security' | 'insights';
 
 // ─── Phase 9: Device Discovery Types ────────────────────────────────────────
 

@@ -13,7 +13,9 @@ import { AlertsPage } from './pages/AlertsPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { ConnectionsPage } from './pages/ConnectionsPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
+import { SecurityPage } from './pages/SecurityPage';
 import { checkSession } from './utils/auth';
+import type { SessionStatus } from './utils/auth';
 
 const NAV_ID = 'primary-navigation';
 
@@ -21,7 +23,7 @@ export const App: React.FC = () => {
   const [activePage] = useHashRoute();
   const [navOpen, setNavOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
-  const [hasSession, setHasSession] = useState(false);
+  const [session, setSession] = useState<SessionStatus | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const firstRender = useRef(true);
 
@@ -48,7 +50,7 @@ export const App: React.FC = () => {
   const isOffline = connState === 'OFFLINE';
 
   const refreshSession = useCallback(() => {
-    checkSession().then(status => setHasSession(status.authenticated));
+    checkSession().then(setSession);
   }, []);
 
   useEffect(() => {
@@ -56,7 +58,7 @@ export const App: React.FC = () => {
   }, [refreshSession]);
 
   // A rejected stream means the session is gone, whatever we thought before.
-  const signedIn = hasSession && connIssue !== 'auth';
+  const signedIn = !!session?.authenticated && connIssue !== 'auth';
 
   // Close the drawer whenever the page changes, including via back/forward.
   const [drawerPage, setDrawerPage] = useState(activePage);
@@ -91,10 +93,11 @@ export const App: React.FC = () => {
     setAuthOpen(false);
     refreshSession();
   }, [refreshSession]);
-  const handleAuthSaved = useCallback((authenticated: boolean) => {
-    setHasSession(authenticated);
+  // After signing in or out, re-read the session and restart the live stream.
+  const handleAuthSaved = useCallback(() => {
+    refreshSession();
     reconnect();
-  }, [reconnect]);
+  }, [refreshSession, reconnect]);
 
   const skipToContent = (e: React.MouseEvent<HTMLAnchorElement>) => {
     // A plain #fragment link would be read as a route, so move focus by hand.
@@ -140,6 +143,7 @@ export const App: React.FC = () => {
           onlineDeviceCount={deviceSummary?.online ?? 0}
           connectionCount={connectionSummary?.total ?? 0}
           protocolStatus={protocolSummary?.status ?? 'PERMISSION_REQUIRED'}
+          signedIn={session === null ? null : signedIn}
         />
         <div
           className={`noc-nav-backdrop${navOpen ? ' is-open' : ''}`}
@@ -185,6 +189,15 @@ export const App: React.FC = () => {
           {activePage === 'connections' && <ConnectionsPage connectionSummary={connectionSummary} />}
 
           {activePage === 'protocols' && <ProtocolsPage protocolSummary={protocolSummary} />}
+
+          {activePage === 'security' && (
+            <SecurityPage
+              session={signedIn && session ? session : { authenticated: false, authMethod: null, expiresIn: null, mfaRequired: null }}
+              checking={session === null}
+              onOpenAuth={openAuth}
+              onSignedOut={handleAuthSaved}
+            />
+          )}
         </main>
       </div>
 

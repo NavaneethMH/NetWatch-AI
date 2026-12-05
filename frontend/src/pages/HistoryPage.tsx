@@ -11,6 +11,13 @@ import type {
   NetworkHistoryItem, SystemHistoryItem,
 } from '../types/telemetry';
 import { formatBytes } from '../utils/formatters';
+
+/** Parse a JSON response, rejecting errors (e.g. 401 when signed out) instead of
+ *  treating the error body as data. */
+const readJson = (r: Response) => {
+  if (!r.ok) throw new Error(`${r.url} answered ${r.status}`);
+  return r.json();
+};
 import {
   Database, Clock, TrendingUp, Activity, Wifi, Cpu,
   AlertTriangle, Network, RefreshCw, BarChart2, Table,
@@ -160,18 +167,18 @@ const StatKPI: React.FC<{ label: string; value: string; sub?: string; color?: st
 
 // ─── Pie legend ───────────────────────────────────────────────────────────────
 
-const RADIAN = Math.PI / 180;
-const renderPieLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name }: any) => {
-  if (percent < 0.05) return null;
-  const r = innerRadius + (outerRadius - innerRadius) * 0.6;
-  const x = cx + r * Math.cos(-midAngle * RADIAN);
-  const y = cy + r * Math.sin(-midAngle * RADIAN);
-  return (
-    <text x={x} y={y} fill="#fff" textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight={600}>
-      {name}
-    </text>
-  );
-};
+/** Colour key for a donut: swatch, name and share, largest slice first. */
+const PieLegend: React.FC<{ data: { name: string; value: number; fill: string }[] }> = ({ data }) => (
+  <ul className="analytics-pie-legend">
+    {[...data].sort((a, b) => b.value - a.value).map(d => (
+      <li key={d.name}>
+        <span className="analytics-pie-swatch" style={{ background: d.fill }} aria-hidden="true" />
+        <span className="analytics-pie-name">{d.name}</span>
+        <span className="analytics-pie-pct mono">{d.value.toFixed(2)}%</span>
+      </li>
+    ))}
+  </ul>
+);
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
@@ -193,7 +200,7 @@ export const HistoryPage: React.FC = () => {
   useEffect(() => {
     const headers = getAuthHeaders();
     fetch(apiUrl('/api/analytics/coverage'), { headers, credentials: 'include' })
-      .then(r => r.json())
+      .then(readJson)
       .then(setCoverage)
       .catch(console.error);
   }, []);
@@ -204,7 +211,7 @@ export const HistoryPage: React.FC = () => {
     const headers = getAuthHeaders();
     setTsLoading(true);
     fetch(apiUrl(`/api/analytics/timeseries?range=${range}`), { headers, credentials: 'include' })
-      .then(r => r.json())
+      .then(readJson)
       .then(setTimeseries)
       .catch(console.error)
       .finally(() => setTsLoading(false));
@@ -216,7 +223,7 @@ export const HistoryPage: React.FC = () => {
     const headers = getAuthHeaders();
     setReportLoading(true);
     fetch(apiUrl(`/api/analytics/report?range=${range}`), { headers, credentials: 'include' })
-      .then(r => r.json())
+      .then(readJson)
       .then(setReport)
       .catch(console.error)
       .finally(() => setReportLoading(false));
@@ -231,7 +238,7 @@ export const HistoryPage: React.FC = () => {
       ? apiUrl('/api/network/history?limit=200&order=desc')
       : apiUrl('/api/system/history?limit=200&order=desc');
     fetch(ep, { headers, credentials: 'include' })
-      .then(r => r.json())
+      .then(readJson)
       .then(d => setAuditRows(d.items || []))
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -317,11 +324,11 @@ export const HistoryPage: React.FC = () => {
               if (subPage === 'charts') {
                 setTsLoading(true);
                 fetch(apiUrl(`/api/analytics/timeseries?range=${range}&_t=${ts}`), { headers, credentials: 'include' })
-                  .then(r => r.json()).then(setTimeseries).finally(() => setTsLoading(false));
+                  .then(readJson).then(setTimeseries).catch(console.error).finally(() => setTsLoading(false));
               } else if (subPage === 'report') {
                 setReportLoading(true);
                 fetch(apiUrl(`/api/analytics/report?range=${range}&_t=${ts}`), { headers, credentials: 'include' })
-                  .then(r => r.json()).then(setReport).finally(() => setReportLoading(false));
+                  .then(readJson).then(setReport).catch(console.error).finally(() => setReportLoading(false));
               }
             }}
             title="Refresh"
@@ -562,12 +569,13 @@ export const HistoryPage: React.FC = () => {
                         <ResponsiveContainer width={160} height={140}>
                           <PieChart>
                             <Pie data={protoPie} cx="50%" cy="50%" innerRadius={38} outerRadius={60}
-                              dataKey="value" labelLine={false} label={renderPieLabel}>
+                              dataKey="value">
                               {protoPie.map((e, i) => <Cell key={i} fill={e.fill} />)}
                             </Pie>
-                            <Tooltip formatter={(v: any) => [`${fmt2(v)}%`, '']} />
+                            <Tooltip formatter={(v: any, name: any) => [`${fmt2(v)}%`, name]} />
                           </PieChart>
                         </ResponsiveContainer>
+                        <PieLegend data={protoPie} />
                       </div>
                     )}
                     {ipPie.length > 0 && (
@@ -576,12 +584,13 @@ export const HistoryPage: React.FC = () => {
                         <ResponsiveContainer width={160} height={140}>
                           <PieChart>
                             <Pie data={ipPie} cx="50%" cy="50%" innerRadius={38} outerRadius={60}
-                              dataKey="value" labelLine={false} label={renderPieLabel}>
+                              dataKey="value">
                               {ipPie.map((e, i) => <Cell key={i} fill={e.fill} />)}
                             </Pie>
-                            <Tooltip formatter={(v: any) => [`${fmt2(v)}%`, '']} />
+                            <Tooltip formatter={(v: any, name: any) => [`${fmt2(v)}%`, name]} />
                           </PieChart>
                         </ResponsiveContainer>
+                        <PieLegend data={ipPie} />
                       </div>
                     )}
                   </div>

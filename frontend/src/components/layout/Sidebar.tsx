@@ -23,6 +23,8 @@ interface SidebarProps {
   onlineDeviceCount?: number;
   connectionCount?: number;
   protocolStatus?: string;
+  /** null while the first session check is pending. */
+  signedIn?: boolean | null;
 }
 
 interface NavEntry {
@@ -43,6 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onlineDeviceCount = 0,
   connectionCount = 0,
   protocolStatus = 'PERMISSION_REQUIRED',
+  signedIn = null,
 }) => {
   const protocolsLive = protocolStatus === 'LIVE';
 
@@ -119,16 +122,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      <div className="noc-nav-group">
-        <span className="noc-nav-label">SECURITY</span>
-        <div className="noc-nav-item" style={{ cursor: 'default', opacity: 0.85 }}>
-          <ShieldCheck size={15} style={{ color: 'var(--accent-cyan)' }} aria-hidden="true" />
-          <span>Sessions & sign-in</span>
-          <span className="noc-badge-phase tone-ok" style={{ background: 'var(--tone-bg)', color: 'var(--tone)', borderColor: 'var(--tone-border)' }}>
-            ON
-          </span>
-        </div>
-      </div>
+      <nav className="noc-nav-group" aria-label="Security">
+        <span className="noc-nav-label" aria-hidden="true">SECURITY</span>
+        <a
+          href={pageHref('security')}
+          className={`noc-nav-item${activePage === 'security' ? ' active' : ''}`}
+          aria-current={activePage === 'security' ? 'page' : undefined}
+          id="nav-security"
+          onClick={onNavigate}
+        >
+          <span aria-hidden="true" style={{ display: 'flex' }}><ShieldCheck size={15} /></span>
+          <span>{PAGE_TITLES.security}</span>
+          {signedIn !== null && (
+            <>
+              <span className={`noc-nav-status ${signedIn ? 'tone-ok' : 'tone-warning'}`} aria-hidden="true">
+                {signedIn ? 'SIGNED IN' : 'SIGNED OUT'}
+              </span>
+              <span className="sr-only">, {signedIn ? 'signed in' : 'signed out'}</span>
+            </>
+          )}
+        </a>
+      </nav>
 
       <div className="noc-sidebar-footer">
         <div className="noc-host-chip">
