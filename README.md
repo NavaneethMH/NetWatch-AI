@@ -69,6 +69,24 @@ npm run dev
 ```
 Open `http://localhost:5173` in your browser.
 
+The backend binds to `127.0.0.1` by default. Other devices on your network can
+still open the dashboard at `http://<this-PC-IP>:5173`, because the Vite dev
+server proxies `/api` and `/ws` to the backend. Add that origin to
+`NETWATCH_CORS_ORIGINS`: browser WebSocket handshakes and operator actions from
+any origin not listed there are refused. Set `NETWATCH_HOST=0.0.0.0` only if
+other machines must call the API directly.
+
+### 4. Running Tests
+```bash
+pip install -r backend/requirements-dev.txt
+python -m pytest backend/tests
+
+cd frontend
+npm run lint
+npm run build   # includes the TypeScript type-check
+```
+The same checks run in GitHub Actions on every push to `main` and on pull requests.
+
 ---
 
 ## Operational Configuration

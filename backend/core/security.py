@@ -401,6 +401,20 @@ def require_operator_auth(
     )
 
 
+# ─── Browser origin checks ───────────────────────────────────────────────────
+
+def origin_is_allowed(origin: Optional[str]) -> bool:
+    """Return True when ``origin`` exactly matches a configured CORS origin.
+
+    Used for WebSocket handshakes, which browsers send cross-site without any
+    CORS enforcement. Callers decide how to treat a missing Origin header.
+    """
+    if not origin:
+        return False
+    normalized = origin.strip().rstrip("/")
+    return any(normalized == allowed.rstrip("/") for allowed in settings.CORS_ORIGINS)
+
+
 # ─── WebSocket tickets ───────────────────────────────────────────────────────
 
 def issue_ws_ticket() -> Tuple[str, int]:

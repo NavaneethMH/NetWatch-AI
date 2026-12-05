@@ -54,8 +54,26 @@ class TelemetryBroadcaster:
             return True
 
     def disconnect(self, websocket: WebSocket):
+        if websocket not in self._active_connections:
+            return  # already evicted; avoid double-logging
         self._active_connections.discard(websocket)
         logger.info(f"WebSocket client disconnected. Active clients: {len(self._active_connections)}/{self.max_clients}")
+
+    async def _close_evicted(self, websocket: WebSocket) -> None:
+        """Close a dropped client so it notices and reconnects.
+
+        Without this, an evicted socket stays open: the client believes it is
+        live but never receives another frame. Code 1013 ("try again later")
+        makes the dashboard reconnect with backoff. The close is bounded so a
+        stalled peer cannot hold up the broadcast loop.
+        """
+        try:
+            await asyncio.wait_for(
+                websocket.close(code=1013, reason="Client too slow; reconnect"),
+                timeout=1.0,
+            )
+        except Exception:
+            pass
 
     def broadcast_sync(self, payload: Dict[str, Any]):
         """Thread-safe invocation to broadcast a payload from the background storage thread."""
@@ -91,10 +109,15 @@ class TelemetryBroadcaster:
             return_exceptions=True
         )
 
-        # Discard dead or timed-out connections
-        for res in results:
-            if isinstance(res, WebSocket):
-                self.disconnect(res)
+        # Drop dead or timed-out connections, then close them so the peer
+        # reconnects instead of silently receiving nothing.
+        evicted = [res for res in results if isinstance(res, WebSocket)]
+        for ws in evicted:
+            self.disconnect(ws)
+        if evicted:
+            await asyncio.gather(
+                *(self._close_evicted(ws) for ws in evicted), return_exceptions=True
+            )
 
 # Global singleton broadcaster instance
 broadcaster = TelemetryBroadcaster()

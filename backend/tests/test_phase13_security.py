@@ -413,6 +413,44 @@ def test_ws_accepts_session_cookie(monkeypatch):
         assert snapshot["type"] == "snapshot"
 
 
+def test_ws_rejects_foreign_origin_with_valid_cookie(monkeypatch):
+    """A foreign page cannot ride the session cookie (cross-site WS hijacking)."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "CORS_ORIGINS", ["http://localhost:5173"])
+
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 200
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            "/ws/telemetry", headers={"Origin": "https://evil.example"}
+        ) as ws:
+            ws.receive_text()
+
+    with client.websocket_connect(
+        "/ws/telemetry", headers={"Origin": "http://localhost:5173"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_ws_foreign_origin_does_not_burn_ticket(monkeypatch):
+    """The origin check runs before a single-use ticket is consumed."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "CORS_ORIGINS", ["http://localhost:5173"])
+
+    ticket = client.post(
+        "/api/auth/ws-ticket", headers={"X-NetWatch-Key": VALID_KEY}
+    ).json()["ticket"]
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            f"/ws/telemetry?ticket={ticket}", headers={"Origin": "https://evil.example"}
+        ) as ws:
+            ws.receive_text()
+
+    with client.websocket_connect(
+        f"/ws/telemetry?ticket={ticket}", headers={"Origin": "http://localhost:5173"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
 # ─── 5. Rate Limiting ─────────────────────────────────────────────────────────
 
 def test_rate_limit_blocks_after_threshold(monkeypatch):
@@ -508,6 +546,37 @@ def test_totp_required_when_configured(monkeypatch):
     )
     assert ok.status_code == 200
     assert ok.json()["mfa_required"] is True
+
+
+def test_totp_code_cannot_be_replayed(monkeypatch):
+    """A one-time code that already opened a session is refused a second time."""
+    from backend.core.totp import generate_secret, totp_code
+
+    secret = generate_secret()
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "TOTP_SECRET", secret)
+    monkeypatch.setattr(settings, "LOGIN_MAX_ATTEMPTS", 5)
+
+    code = totp_code(secret)
+    first = client.post("/api/auth/session", json={"api_key": VALID_KEY, "totp_code": code})
+    assert first.status_code == 200
+
+    client.cookies.clear()
+    replay = client.post("/api/auth/session", json={"api_key": VALID_KEY, "totp_code": code})
+    assert replay.status_code == 401
+
+
+def test_match_totp_step_reports_counter():
+    """match_totp_step returns the matched step, honouring the skew window."""
+    from backend.core.totp import generate_secret, match_totp_step, totp_code
+
+    secret = generate_secret()
+    now = 1_700_000_000.0
+    assert match_totp_step(secret, totp_code(secret, for_time=now), now=now) == int(now) // 30
+    previous = totp_code(secret, for_time=now - 30)
+    assert match_totp_step(secret, previous, now=now) == int(now) // 30 - 1
+    assert match_totp_step(secret, totp_code(secret, for_time=now - 120), now=now) is None
+    assert match_totp_step(secret, "abc", now=now) is None
 
 
 # ─── 8. Key rotation grace ────────────────────────────────────────────────────

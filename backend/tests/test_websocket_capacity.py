@@ -99,6 +99,10 @@ async def test_websocket_slow_client_eviction_preserved():
     assert stalled_ws not in broadcaster._active_connections
     assert len(broadcaster._active_connections) == 1
 
+    # The evicted socket is closed so the client reconnects instead of hanging.
+    stalled_ws.close.assert_awaited_once_with(code=1013, reason="Client too slow; reconnect")
+    healthy_ws.close.assert_not_awaited()
+
 
 @pytest.mark.anyio
 async def test_websocket_repeated_cycles_no_leak():

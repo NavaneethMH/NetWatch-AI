@@ -6,7 +6,8 @@ NetWatch keeps four kinds of short-lived security state:
 * sliding-window rate-limit buckets,
 * single-use WebSocket tickets,
 * session nonces + a revocation generation counter,
-* login-failure counters for lockout.
+* login-failure counters for lockout,
+* recently accepted TOTP time steps (one-time-code replay protection).
 
 By default this state lives in-process. That is correct for the supported
 single-worker deployment, but a multi-process or multi-instance deployment needs
@@ -56,6 +57,7 @@ class InMemoryState:
         self._tickets: dict[str, float] = {}
         self._sessions: dict[str, float] = {}
         self._login_failures: dict[str, list[float]] = {}
+        self._totp_steps: dict[int, float] = {}
         self._session_generation = 0
 
     # ── rate limiting ────────────────────────────────────────────────────────
@@ -130,6 +132,19 @@ class InMemoryState:
         with self._lock:
             return self._session_generation
 
+    # ── TOTP replay protection ───────────────────────────────────────────────
+    def claim_totp_step(self, step: int, ttl_seconds: int) -> bool:
+        """Atomically mark a TOTP time step as used. False if already used."""
+        now = time.time()
+        with self._lock:
+            for s, exp in list(self._totp_steps.items()):
+                if exp <= now:
+                    self._totp_steps.pop(s, None)
+            if step in self._totp_steps:
+                return False
+            self._totp_steps[step] = now + ttl_seconds
+            return True
+
     # ── login lockout ────────────────────────────────────────────────────────
     def register_login_failure(self, identity: str, window_seconds: int) -> int:
         now = time.time()
@@ -184,6 +199,7 @@ class InMemoryState:
             self._tickets.clear()
             self._sessions.clear()
             self._login_failures.clear()
+            self._totp_steps.clear()
             self._session_generation = 0
 
 
@@ -254,6 +270,13 @@ class RedisState:
     def session_generation(self) -> int:
         value = self._r.get("nw:sessgen")
         return int(value) if value else 0
+
+    # ── TOTP replay protection ───────────────────────────────────────────────
+    def claim_totp_step(self, step: int, ttl_seconds: int) -> bool:
+        """Atomically mark a TOTP time step as used (SET NX). False if reused."""
+        return bool(
+            self._r.set(f"nw:totp:{int(step)}", "1", nx=True, ex=max(1, int(ttl_seconds)))
+        )
 
     # ── login lockout ────────────────────────────────────────────────────────
     def register_login_failure(self, identity: str, window_seconds: int) -> int:

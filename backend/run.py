@@ -9,7 +9,10 @@ Usage::
     python -m backend.run
 
 Environment:
-    NETWATCH_HOST  Bind address (default 0.0.0.0)
+    NETWATCH_HOST  Bind address (default 127.0.0.1). The Vite dev server proxies
+                   /api and /ws, so LAN dashboard users do not need the backend
+                   exposed. Set 0.0.0.0 only to reach the API directly from
+                   other machines, ideally with TLS enabled.
     NETWATCH_PORT  Bind port (default 8000)
     NETWATCH_SSL_CERTFILE / NETWATCH_SSL_KEYFILE  Enable HTTPS when both are set
 """
@@ -30,7 +33,7 @@ def main() -> None:
 
     uvicorn.run(
         "backend.main:app",
-        host=os.getenv("NETWATCH_HOST", "0.0.0.0"),
+        host=os.getenv("NETWATCH_HOST", "127.0.0.1"),
         port=int(os.getenv("NETWATCH_PORT", "8000")),
         # Single-worker is a hard requirement for the in-process state backend.
         workers=1,

@@ -56,6 +56,42 @@ def totp_code(
     return str(truncated % (10 ** digits)).zfill(digits)
 
 
+def match_totp_step(
+    secret: str,
+    code: Optional[str],
+    now: Optional[float] = None,
+    step: int = _DEFAULT_STEP,
+    digits: int = _DEFAULT_DIGITS,
+    window: int = 1,
+) -> Optional[int]:
+    """Return the time-step counter ``code`` is valid for, or None.
+
+    Accepts +/- ``window`` steps of clock skew and compares in constant time.
+    Callers that must stop replays record the returned counter and refuse to
+    accept it again (see ``backend.core.state.claim_totp_step``).
+    Malformed secrets or codes yield None rather than raising, so callers fail
+    closed without leaking parser details.
+    """
+    if not secret or not code:
+        return None
+    candidate = code.strip().replace(" ", "")
+    if len(candidate) != digits or not candidate.isdigit():
+        return None
+
+    current = now if now is not None else time.time()
+    matched: Optional[int] = None
+    try:
+        for offset in range(-window, window + 1):
+            instant = current + offset * step
+            expected = totp_code(secret, for_time=instant, step=step, digits=digits)
+            # Check every step (no early return) to keep timing uniform.
+            if hmac.compare_digest(candidate, expected) and matched is None:
+                matched = int(instant) // step
+    except (ValueError, TypeError, base64.binascii.Error):  # type: ignore[attr-defined]
+        return None
+    return matched
+
+
 def verify_totp(
     secret: str,
     code: Optional[str],
@@ -64,28 +100,8 @@ def verify_totp(
     digits: int = _DEFAULT_DIGITS,
     window: int = 1,
 ) -> bool:
-    """Constant-time TOTP verification with +/- ``window`` steps of clock skew.
-
-    Returns False for malformed secrets or codes rather than raising, so callers
-    can fail closed without leaking parser details.
-    """
-    if not secret or not code:
-        return False
-    candidate = code.strip().replace(" ", "")
-    if len(candidate) != digits or not candidate.isdigit():
-        return False
-
-    current = now if now is not None else time.time()
-    try:
-        for offset in range(-window, window + 1):
-            expected = totp_code(
-                secret, for_time=current + offset * step, step=step, digits=digits
-            )
-            if hmac.compare_digest(candidate, expected):
-                return True
-    except (ValueError, TypeError, base64.binascii.Error):  # type: ignore[attr-defined]
-        return False
-    return False
+    """Stateless check that ``code`` is currently valid. Does not stop replays."""
+    return match_totp_step(secret, code, now, step, digits, window) is not None
 
 
-__all__ = ["generate_secret", "totp_code", "verify_totp"]
+__all__ = ["generate_secret", "match_totp_step", "totp_code", "verify_totp"]

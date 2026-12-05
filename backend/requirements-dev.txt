@@ -1,0 +1,6 @@
+# Development and CI dependencies: runtime requirements plus the test toolchain.
+#   pip install -r backend/requirements-dev.txt
+#   python -m pytest backend/tests
+-r requirements.txt
+pytest>=8.0
+httpx>=0.27  # required by fastapi.testclient.TestClient

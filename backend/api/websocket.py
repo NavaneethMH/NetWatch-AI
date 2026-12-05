@@ -4,6 +4,7 @@ from backend.core.config import settings
 from backend.core.security import (
     SESSION_COOKIE_NAME,
     consume_ws_ticket,
+    origin_is_allowed,
     validate_header_key,
     verify_session_token,
 )
@@ -32,9 +33,20 @@ def _validate_ws_auth(websocket: WebSocket) -> bool:
     3. The ``X-NetWatch-Key`` header, for non-browser clients and test tooling.
 
     The raw operator key is deliberately NOT accepted as a query parameter.
+    Handshakes carrying an Origin outside ``CORS_ORIGINS`` are refused before
+    any credential (including a single-use ticket) is consumed.
     """
     if not settings.API_KEY.strip():
         logger.error("WebSocket connection rejected: NETWATCH_API_KEY is not configured.")
+        return False
+
+    # Browsers attach Origin to every WebSocket handshake but do not apply CORS
+    # to it, so a foreign page could otherwise ride the user's session cookie
+    # (cross-site WebSocket hijacking). Non-browser clients send no Origin and
+    # authenticate with the header key or a ticket instead.
+    origin = websocket.headers.get("origin")
+    if origin and not origin_is_allowed(origin):
+        logger.warning("WebSocket connection rejected: origin %r is not allowed.", origin)
         return False
 
     ticket = websocket.query_params.get("ticket")

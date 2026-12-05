@@ -9,7 +9,8 @@ Security model:
 - The operator key is exchanged once for a signed, HttpOnly session cookie. The
   browser never persists the raw key and JavaScript cannot read the cookie.
 - When ``NETWATCH_TOTP_SECRET`` is configured, browser logins must also present a
-  valid RFC 6238 one-time code. Header-key automation is unaffected.
+  valid RFC 6238 one-time code, and each code is accepted only once.
+  Header-key automation is unaffected.
 - Repeated failed logins from one client IP trigger a temporary lockout.
 - Sessions are tracked server-side by nonce, so logout revokes the exact session
   and ``POST /api/auth/logout-all`` invalidates every outstanding session.
@@ -38,7 +39,7 @@ from backend.core.security import (
     set_session_cookie,
 )
 from backend.core.state import state
-from backend.core.totp import verify_totp
+from backend.core.totp import match_totp_step
 
 router = APIRouter()
 
@@ -122,11 +123,21 @@ def _clear_login_failures(identity: str) -> None:
     state.clear_login_failures(_GLOBAL_LOGIN_IDENTITY)
 
 
+# A code is valid for its own 30 s step plus one step of skew either side, so a
+# claimed step must be remembered for at least that span.
+_TOTP_REPLAY_TTL_SECONDS = 120
+
+
 def _credentials_valid(api_key: str, totp_code: Optional[str]) -> bool:
     if not _header_key_is_valid(api_key):
         return False
     if settings.TOTP_SECRET:
-        return verify_totp(settings.TOTP_SECRET, totp_code)
+        step = match_totp_step(settings.TOTP_SECRET, totp_code)
+        if step is None:
+            return False
+        # Each one-time code is accepted once: a code seen over the shoulder,
+        # in a screen share, or by a phishing proxy cannot open a second session.
+        return state.claim_totp_step(step, _TOTP_REPLAY_TTL_SECONDS)
     return True
 
 
