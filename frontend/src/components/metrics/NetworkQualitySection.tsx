@@ -35,19 +35,19 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
         );
       case 'PARTIAL':
         return (
-          <span className="noc-status-badge badge-delayed" style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>
+          <span className="noc-status-badge badge-delayed" style={{ backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}>
             <AlertTriangle size={12} /> PARTIAL LOSS
           </span>
         );
       case 'UNREACHABLE':
         return (
-          <span className="noc-status-badge badge-offline" style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' }}>
+          <span className="noc-status-badge badge-offline" style={{ backgroundColor: 'var(--status-critical-bg)', color: 'var(--status-critical)' }}>
             <XCircle size={12} /> UNREACHABLE
           </span>
         );
       case 'ERROR':
         return (
-          <span className="noc-status-badge badge-offline" style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' }}>
+          <span className="noc-status-badge badge-offline" style={{ backgroundColor: 'var(--status-critical-bg)', color: 'var(--status-critical)' }}>
             <AlertTriangle size={12} /> PROBE ERROR
           </span>
         );
@@ -86,7 +86,7 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
 
         <div>
           <div className="noc-table-cell-sub">REACHABILITY</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, marginTop: '4px', color: latency?.is_reachable ? '#10b981' : '#ef4444' }}>
+          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, marginTop: '4px', color: latency?.is_reachable ? 'var(--status-ok)' : 'var(--status-critical)' }}>
             {isOffline ? 'OFFLINE' : latency ? (latency.is_reachable ? 'REACHABLE' : 'UNREACHABLE') : '—'}
           </div>
         </div>
@@ -111,7 +111,7 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
 
         <div>
           <div className="noc-table-cell-sub">PACKET LOSS</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, marginTop: '4px', color: latency?.packet_loss_percent === 0 ? '#10b981' : latency?.packet_loss_percent ? '#ef4444' : 'inherit' }}>
+          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, marginTop: '4px', color: latency?.packet_loss_percent === 0 ? 'var(--status-ok)' : latency?.packet_loss_percent ? 'var(--status-critical)' : 'inherit' }}>
             {isOffline || latency?.packet_loss_percent === null || latency?.packet_loss_percent === undefined
               ? '—'
               : `${latency.packet_loss_percent.toFixed(1)}%`}

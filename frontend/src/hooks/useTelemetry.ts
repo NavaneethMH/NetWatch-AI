@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { apiUrl, telemetryWebSocketUrl } from '../utils/api';
-import { getAuthHeaders, getWsTicket } from '../utils/auth';
+import { getAuthHeaders, requestWsTicket } from '../utils/auth';
 import type { 
   SystemTelemetry, 
   NetworkThroughput, 
   ConnectionState, 
+  ConnectionIssue,
+  MetricHistory,
   WebSocketTelemetryMessage,
   ChartDataPoint,
   LatencySnapshot,
@@ -25,6 +27,11 @@ interface UseTelemetryReturn {
   connectionSummary: ConnectionSummary | null;
   protocolSummary: ProtocolSummary | null;
   connState: ConnectionState;
+  /** Why the stream is down, when it is. */
+  connIssue: ConnectionIssue;
+  /** Epoch ms of the next automatic reconnect attempt, if one is scheduled. */
+  nextRetryAt: number | null;
+  metricHistory: MetricHistory;
   lastMessageTime: number | null;
   lastSyncFormatted: string;
   liveChartPoints: ChartDataPoint[];
@@ -45,11 +52,29 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
   const [lastMessageTime, setLastMessageTime] = useState<number | null>(null);
   const [lastSyncFormatted, setLastSyncFormatted] = useState<string>('—');
   const [liveChartPoints, setLiveChartPoints] = useState<ChartDataPoint[]>([]);
+  const [connIssue, setConnIssue] = useState<ConnectionIssue>(null);
+  const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
+  const [metricHistory, setMetricHistory] = useState<MetricHistory>({ latency: [], cpu: [] });
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptRef = useRef<number>(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const connectingRef = useRef<boolean>(false);
+  // Latest connectWebSocket, so the retry scheduler can call it without a
+  // circular useCallback dependency.
+  const connectRef = useRef<() => Promise<void>>(async () => {});
+
+  const scheduleRetry = useCallback(() => {
+    const attempt = reconnectAttemptRef.current;
+    const delay = Math.min(10000, 1000 * Math.pow(2, attempt));
+    reconnectAttemptRef.current += 1;
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    setNextRetryAt(Date.now() + delay);
+    reconnectTimerRef.current = window.setTimeout(() => {
+      setNextRetryAt(null);
+      void connectRef.current();
+    }, delay);
+  }, []);
   
   // Strict bounded ring-buffer for sample_id deduplication (max 150 items)
   const seenIdsSet = useRef<Set<string>>(new Set());
@@ -115,13 +140,17 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
     setConnState('CONNECTING');
 
     // Fetch a single-use ticket so the operator key never appears in the WS URL.
-    // If ticket issuance fails (e.g. not signed in), fall back to the session
-    // cookie, which same-origin handshakes send automatically.
-    let ticket: string | null = null;
-    try {
-      ticket = await getWsTicket();
-    } catch {
-      ticket = null;
+    // The ticket request also tells us *why* we cannot connect: a refused
+    // WebSocket handshake reaches the browser only as an anonymous close.
+    const { ticket, problem } = await requestWsTicket();
+    if (problem) {
+      connectingRef.current = false;
+      setConnState('OFFLINE');
+      setConnIssue(problem);
+      // Not signed in: wait for the user instead of retrying in a loop.
+      if (problem === 'unreachable') scheduleRetry();
+      else setNextRetryAt(null);
+      return;
     }
 
     // A concurrent reconnect may have opened a socket while we awaited the ticket.
@@ -136,6 +165,8 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
 
     socket.onopen = () => {
       setConnState('LIVE');
+      setConnIssue(null);
+      setNextRetryAt(null);
       reconnectAttemptRef.current = 0;
     };
 
@@ -202,6 +233,13 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
           };
 
           setLiveChartPoints(prev => [...prev, newPoint].slice(-maxLivePoints));
+
+          const latencyMs = payload.latency?.latency_last_ms ?? payload.latency?.latency_avg_ms;
+          const cpuPct = payload.system?.cpu?.usage_percent;
+          setMetricHistory(prev => ({
+            latency: typeof latencyMs === 'number' ? [...prev.latency, latencyMs].slice(-maxLivePoints) : prev.latency,
+            cpu: typeof cpuPct === 'number' ? [...prev.cpu, cpuPct].slice(-maxLivePoints) : prev.cpu,
+          }));
         }
       } catch (err) {
         console.error('[useTelemetry] Parsing error:', err);
@@ -221,26 +259,28 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
       // reconnect attempts when the key is missing/invalid; the user must save
       // a key (which triggers an explicit reconnect) or press reconnect.
       if (event.code === 1008) {
+        setConnIssue('auth');
+        setNextRetryAt(null);
         return;
       }
 
-      const attempt = reconnectAttemptRef.current;
-      const delay = Math.min(10000, 1000 * Math.pow(2, attempt));
-      reconnectAttemptRef.current += 1;
-
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = window.setTimeout(() => {
-        void connectWebSocket();
-      }, delay);
+      setConnIssue('unreachable');
+      scheduleRetry();
     };
 
     socket.onerror = () => {
       if (wsRef.current === socket) socket.close();
     };
-  }, [isDuplicateSample, maxLivePoints]);
+  }, [isDuplicateSample, maxLivePoints, scheduleRetry]);
+
+  useEffect(() => {
+    connectRef.current = connectWebSocket;
+  }, [connectWebSocket]);
 
   const reconnect = useCallback(() => {
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    setNextRetryAt(null);
+    reconnectAttemptRef.current = 0;
     // Detach the old socket before closing so its onclose handler is ignored,
     // then refresh the REST snapshot and open a fresh authenticated stream.
     const old = wsRef.current;
@@ -288,6 +328,9 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
     connectionSummary,
     protocolSummary,
     connState,
+    connIssue,
+    nextRetryAt,
+    metricHistory,
     lastMessageTime,
     lastSyncFormatted,
     liveChartPoints,

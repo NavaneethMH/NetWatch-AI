@@ -54,13 +54,19 @@ async function readDetail(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
-/** Exchange the operator key for an HttpOnly session cookie. */
-export async function loginWithKey(key: string): Promise<SessionStatus> {
+/**
+ * Exchange the operator key for an HttpOnly session cookie.
+ * `totpCode` is required only when the server has NETWATCH_TOTP_SECRET set.
+ */
+export async function loginWithKey(key: string, totpCode?: string): Promise<SessionStatus> {
+  const body: Record<string, string> = { api_key: key.trim() };
+  const code = totpCode?.replace(/\s+/g, '');
+  if (code) body.totp_code = code;
   const res = await fetch(apiUrl(SESSION_ENDPOINT), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ api_key: key.trim() }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     throw new AuthError(await readDetail(res), res.status);
@@ -110,21 +116,32 @@ export async function logout(): Promise<void> {
   }
 }
 
+export interface WsTicketResult {
+  ticket: string | null;
+  /** 'auth': the server refused us (sign in). 'unreachable': no usable answer. */
+  problem: 'auth' | 'unreachable' | null;
+}
+
 /**
- * Obtain a short-lived, single-use ticket for the WebSocket handshake.
- * Returns null when the caller is not authenticated or the request fails.
+ * Obtain a short-lived, single-use ticket for the WebSocket handshake, and say
+ * why when there is none. A refused WebSocket handshake surfaces in browsers
+ * only as a generic close, so this request is where "not signed in" and
+ * "backend down" can be told apart.
  */
-export async function getWsTicket(): Promise<string | null> {
+export async function requestWsTicket(): Promise<WsTicketResult> {
   try {
     const res = await fetch(apiUrl(WS_TICKET_ENDPOINT), {
       method: 'POST',
       credentials: 'include',
     });
-    if (!res.ok) return null;
+    if (res.status === 401 || res.status === 403) return { ticket: null, problem: 'auth' };
+    if (!res.ok) return { ticket: null, problem: 'unreachable' };
     const data = await res.json();
-    return typeof data?.ticket === 'string' ? data.ticket : null;
+    return typeof data?.ticket === 'string'
+      ? { ticket: data.ticket, problem: null }
+      : { ticket: null, problem: 'unreachable' };
   } catch {
-    return null;
+    return { ticket: null, problem: 'unreachable' };
   }
 }
 

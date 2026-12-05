@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { SortableTh } from '../components/tables/SortableTh';
 import { apiUrl } from '../utils/api';
 import { getAuthHeaders } from '../utils/auth';
 import { 
@@ -6,9 +7,6 @@ import {
   Search, 
   RefreshCw, 
   Filter, 
-  ArrowUpDown, 
-  ArrowUp, 
-  ArrowDown,
   ShieldCheck,
   X
 } from 'lucide-react';
@@ -126,11 +124,6 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
     });
     return Array.from(s).sort();
   }, [connections]);
-
-  const renderSortIcon = (field: SortField) => {
-    if (sortField !== field) return <ArrowUpDown size={12} style={{ opacity: 0.3 }} />;
-    return sortOrder === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />;
-  };
 
   const getStateBadgeClass = (st: string) => {
     const u = (st || '').toUpperCase();
@@ -268,39 +261,16 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
         )}
 
         {connections.length > 0 && (
+          <div className="noc-table-scroll">
           <table className="connections-table" id="connections-data-table">
             <thead>
               <tr>
-                <th className="sortable" onClick={() => handleSort('process_name')}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    PROCESS {renderSortIcon('process_name')}
-                  </div>
-                </th>
-                <th className="sortable" onClick={() => handleSort('pid')} style={{ width: '80px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    PID {renderSortIcon('pid')}
-                  </div>
-                </th>
-                <th className="sortable" onClick={() => handleSort('protocol')} style={{ width: '80px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    PROTO {renderSortIcon('protocol')}
-                  </div>
-                </th>
-                <th className="sortable" onClick={() => handleSort('local_port')}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    LOCAL ENDPOINT {renderSortIcon('local_port')}
-                  </div>
-                </th>
-                <th className="sortable" onClick={() => handleSort('remote_port')}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    REMOTE ENDPOINT {renderSortIcon('remote_port')}
-                  </div>
-                </th>
-                <th className="sortable" onClick={() => handleSort('state')} style={{ width: '130px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    STATE {renderSortIcon('state')}
-                  </div>
-                </th>
+                <SortableTh label="PROCESS" active={sortField === 'process_name'} dir={sortOrder} onSort={() => handleSort('process_name')} />
+                <SortableTh label="PID" active={sortField === 'pid'} dir={sortOrder} onSort={() => handleSort('pid')} style={{ width: '80px' }} />
+                <SortableTh label="PROTO" active={sortField === 'protocol'} dir={sortOrder} onSort={() => handleSort('protocol')} style={{ width: '80px' }} />
+                <SortableTh label="LOCAL ENDPOINT" active={sortField === 'local_port'} dir={sortOrder} onSort={() => handleSort('local_port')} />
+                <SortableTh label="REMOTE ENDPOINT" active={sortField === 'remote_port'} dir={sortOrder} onSort={() => handleSort('remote_port')} />
+                <SortableTh label="STATE" active={sortField === 'state'} dir={sortOrder} onSort={() => handleSort('state')} style={{ width: '130px' }} />
               </tr>
             </thead>
             <tbody>
@@ -360,6 +330,7 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 

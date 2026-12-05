@@ -29,6 +29,19 @@
   --accent-blue: #3b82f6;
   --accent-purple: #a78bfa;
 
+  /* Status tones: one source of truth for ok / warning / critical / info */
+  --status-ok: #10b981;
+  --status-ok-bg: rgba(16, 185, 129, 0.12);
+  --status-ok-border: rgba(16, 185, 129, 0.3);
+  --status-warning-bg: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(245, 158, 11, 0.3);
+  --status-critical-bg: rgba(239, 68, 68, 0.12);
+  --status-critical-border: rgba(239, 68, 68, 0.3);
+  --status-info: #60a5fa;
+  --status-info-bg: rgba(59, 130, 246, 0.12);
+  --status-info-border: rgba(59, 130, 246, 0.3);
+  --focus-ring: #38bdf8;
+
   /* Throughput colors */
   --color-dl: #10b981;
   --color-ul: #00d4ff;
@@ -82,7 +95,7 @@ code, pre, .mono {
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
-  justifyContent: space-between;
+  justify-content: space-between;
   padding: 0 20px;
   position: sticky;
   top: 0;
@@ -156,31 +169,31 @@ code, pre, .mono {
 .noc-badge-db {
   background: rgba(16, 185, 129, 0.08);
   border: 1px solid rgba(16, 185, 129, 0.2);
-  color: #10b981;
+  color: var(--status-ok);
 }
 
 .badge-live {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  color: #10b981;
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+  color: var(--status-ok);
 }
 
 .badge-warning {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  color: #f59e0b;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning);
 }
 
 .badge-info {
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   color: #60a5fa;
 }
 
 .badge-critical {
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #ef4444;
+  background: var(--status-critical-bg);
+  border: 1px solid var(--status-critical-border);
+  color: var(--status-critical);
 }
 
 .pulse-dot {
@@ -235,7 +248,7 @@ code, pre, .mono {
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  justifyContent: space-between;
+  justify-content: space-between;
   padding: 16px 12px;
   flex-shrink: 0;
 }
@@ -364,7 +377,7 @@ code, pre, .mono {
 .noc-panel-header {
   display: flex;
   align-items: center;
-  justifyContent: space-between;
+  justify-content: space-between;
   margin-bottom: 14px;
 }
 
@@ -419,7 +432,7 @@ code, pre, .mono {
   padding: 12px;
   display: flex;
   flex-direction: column;
-  justifyContent: space-between;
+  justify-content: space-between;
 }
 
 .noc-banner-cell.highlight-dl {
@@ -936,13 +949,13 @@ code, pre, .mono {
 }
 
 .noc-badge-critical {
-  background: rgba(239, 68, 68, 0.12);
+  background: var(--status-critical-bg);
   color: var(--accent-red);
   border: 1px solid rgba(239, 68, 68, 0.25);
 }
 
 .noc-badge-info {
-  background: rgba(59, 130, 246, 0.12);
+  background: var(--status-info-bg);
   color: #60a5fa;
   border: 1px solid rgba(59, 130, 246, 0.25);
 }
@@ -1094,7 +1107,7 @@ code, pre, .mono {
   font-size: 10px;
   font-weight: 600;
   color: #fbbf24;
-  background: rgba(245, 158, 11, 0.12);
+  background: var(--status-warning-bg);
   padding: 1px 4px;
   border-radius: 3px;
   margin-left: 6px;
@@ -1111,8 +1124,8 @@ code, pre, .mono {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
   color: #fbbf24;
   font-size: 11px;
   font-weight: 500;

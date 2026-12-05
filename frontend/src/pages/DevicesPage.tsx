@@ -1,13 +1,12 @@
 import '../devices.css';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { SortableTh } from '../components/tables/SortableTh';
 
 import {
   Monitor,
   Wifi,
   RefreshCw,
   Search,
-  ChevronDown,
-  ChevronUp,
   AlertCircle,
   CheckCircle2,
   Clock,
@@ -231,6 +230,12 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
   const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const scanPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Stop the post-scan polling when leaving the page.
+  useEffect(() => () => {
+    if (scanPollRef.current) clearInterval(scanPollRef.current);
+  }, []);
 
   // ── Fetch devices list ──
   const fetchDevices = useCallback(async () => {
@@ -292,12 +297,14 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
       await fetch(apiUrl('/api/devices/scan'), { method: 'POST', headers, credentials: 'include' });
       // Poll status until IDLE
       let attempts = 0;
+      if (scanPollRef.current) clearInterval(scanPollRef.current);
       const poll = setInterval(async () => {
         attempts++;
         await fetchDiscoveryStatus();
         await fetchDevices();
         if (attempts > 60) clearInterval(poll); // safety cap: 60 * 2s = 2min
       }, 2000);
+      scanPollRef.current = poll;
     } catch (_) {
       setScanning(false);
     }
@@ -312,10 +319,11 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
     else { setSortKey(key); setSortDir('asc'); }
   };
 
-  const SortIcon: React.FC<{ col: SortKey }> = ({ col }) =>
-    sortKey === col
-      ? sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />
-      : null;
+  const sortProps = (key: SortKey) => ({
+    active: sortKey === key,
+    dir: sortDir,
+    onSort: () => toggleSort(key),
+  });
 
   return (
     <div className="page-container">
@@ -409,22 +417,12 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
           <table className="devices-table" id="devices-table">
             <thead>
               <tr>
-                <th onClick={() => toggleSort('status')} className="sortable">
-                  STATUS <SortIcon col="status" />
-                </th>
-                <th onClick={() => toggleSort('hostname')} className="sortable">
-                  DEVICE <SortIcon col="hostname" />
-                </th>
-                <th onClick={() => toggleSort('ip_address')} className="sortable">
-                  IP ADDRESS <SortIcon col="ip_address" />
-                </th>
+                <SortableTh label="STATUS" {...sortProps('status')} />
+                <SortableTh label="DEVICE" {...sortProps('hostname')} />
+                <SortableTh label="IP ADDRESS" {...sortProps('ip_address')} />
                 <th>MAC ADDRESS</th>
-                <th onClick={() => toggleSort('interface_name')} className="sortable">
-                  INTERFACE <SortIcon col="interface_name" />
-                </th>
-                <th onClick={() => toggleSort('last_seen')} className="sortable">
-                  LAST SEEN <SortIcon col="last_seen" />
-                </th>
+                <SortableTh label="INTERFACE" {...sortProps('interface_name')} />
+                <SortableTh label="LAST SEEN" {...sortProps('last_seen')} />
               </tr>
             </thead>
             <tbody>

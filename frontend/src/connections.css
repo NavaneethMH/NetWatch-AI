@@ -69,9 +69,9 @@
   border: 1px solid rgba(0, 229, 255, 0.3);
 }
 .proto-badge--udp {
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--status-warning, #f59e0b);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-warning-bg);
+  color: var(--status-warning, var(--status-warning));
+  border: 1px solid var(--status-warning-border);
 }
 
 /* State badges */
@@ -87,13 +87,13 @@
 }
 .state-badge--established {
   background: rgba(16, 185, 129, 0.15);
-  color: var(--status-live, #10b981);
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: var(--status-live, var(--status-ok));
+  border: 1px solid var(--status-ok-border);
 }
 .state-badge--listen {
   background: rgba(59, 130, 246, 0.15);
   color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  border: 1px solid var(--status-info-border);
 }
 .state-badge--timewait {
   background: rgba(156, 163, 175, 0.15);
@@ -102,8 +102,8 @@
 }
 .state-badge--closewait {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--status-critical, #ef4444);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: var(--status-critical, var(--status-critical));
+  border: 1px solid var(--status-critical-border);
 }
 .state-badge--other {
   background: rgba(107, 114, 128, 0.12);
