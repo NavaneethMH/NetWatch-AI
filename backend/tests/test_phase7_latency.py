@@ -25,11 +25,32 @@ from backend.database.models import LatencyMetricModel
 from backend.collectors.latency import LatencyCollector, latency_collector
 from backend.services.storage_service import storage_worker
 
-def test_1_and_2_real_reachable_target_latency_and_loss():
-    """Verify real reachable target produces actual latency and packet loss from sent/received probes."""
+def test_1_and_2_real_reachable_target_latency_and_loss(monkeypatch):
+    """Verify successful ping output produces genuine latency and packet-loss metrics."""
     collector = LatencyCollector()
     collector.target = "1.1.1.1"
     collector.count = 2
+
+    if os.name == "nt":
+        output = (
+            "Reply from 1.1.1.1: bytes=32 time=12ms TTL=57\n"
+            "Reply from 1.1.1.1: bytes=32 time=13ms TTL=57\n"
+            "Packets: Sent = 2, Received = 2, Lost = 0 (0% loss)\n"
+            "Minimum = 12ms, Maximum = 13ms, Average = 12ms"
+        )
+    else:
+        output = (
+            "2 packets transmitted, 2 received, 0% packet loss\n"
+            "rtt min/avg/max/mdev = 12.000/12.500/13.000/0.500 ms\n"
+            "time=13.000 ms"
+        )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0], 0, stdout=output, stderr=""
+        ),
+    )
     collector._sample_and_persist(quick=False)
     
     snap = collector.collect()

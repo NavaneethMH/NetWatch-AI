@@ -9,11 +9,17 @@ before any application module is imported, and expose it via ``TEST_API_KEY`` /
 The rate-limit store is cleared between tests so request volume in one test
 cannot leak into the next and produce spurious 429 responses.
 """
+import atexit
 import os
+import tempfile
 
 # Must be set before `backend.core.config` is imported anywhere.
 os.environ.setdefault("NETWATCH_API_KEY", "test-suite-key")
 os.environ.setdefault("NETWATCH_ENV", "development")
+_TEST_DATABASE_DIR = tempfile.TemporaryDirectory(prefix="netwatch-tests-")
+os.environ["NETWATCH_DATABASE_URL"] = (
+    f"sqlite:///{_TEST_DATABASE_DIR.name}/netwatch.db"
+)
 
 TEST_API_KEY = os.environ["NETWATCH_API_KEY"]
 AUTH_HEADERS = {"X-NetWatch-Key": TEST_API_KEY}
@@ -35,6 +41,18 @@ import pytest  # noqa: E402
 
 from backend.core.config import settings  # noqa: E402
 from backend.core.state import state as security_state  # noqa: E402
+from backend.database import models as _models  # noqa: E402,F401
+from backend.database.session import Base, engine  # noqa: E402
+
+Base.metadata.create_all(bind=engine)
+
+
+def _cleanup_test_database():
+    engine.dispose()
+    _TEST_DATABASE_DIR.cleanup()
+
+
+atexit.register(_cleanup_test_database)
 
 # Keep the runtime settings object aligned with the env var, even if a test
 # module imported the app before this conftest was evaluated.
