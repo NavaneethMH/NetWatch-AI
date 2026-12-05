@@ -6,7 +6,8 @@ import type {
   NetworkThroughput, 
   ChartDataPoint,
   LatencySnapshot,
-  HealthScoreData
+  HealthScoreData,
+  MetricHistory
 } from '../types/telemetry';
 import { MetricBanner } from '../components/metrics/MetricBanner';
 import { ThroughputChart } from '../components/charts/ThroughputChart';
@@ -23,6 +24,7 @@ interface OverviewPageProps {
   health: HealthScoreData | null;
   liveChartPoints: ChartDataPoint[];
   isOffline: boolean;
+  metricHistory?: MetricHistory;
 }
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
@@ -31,7 +33,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   latency,
   health,
   liveChartPoints,
-  isOffline
+  isOffline,
+  metricHistory
 }) => {
   const [selectedRange, setSelectedRange] = useState<TimeRangeOption>('LIVE');
   const [historicalPoints, setHistoricalPoints] = useState<ChartDataPoint[]>([]);
@@ -83,7 +86,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         system={system} 
         network={network} 
         latency={latency}
-        isOffline={isOffline} 
+        isOffline={isOffline}
+        liveChartPoints={liveChartPoints}
+        metricHistory={metricHistory}
       />
 
       <NetworkHealthModule

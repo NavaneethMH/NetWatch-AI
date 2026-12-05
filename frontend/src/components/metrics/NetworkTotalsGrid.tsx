@@ -59,7 +59,7 @@ export const NetworkTotalsGrid: React.FC<NetworkTotalsGridProps> = ({ totals }) 
 
         <div className="noc-total-card">
           <div className="noc-total-header">
-            <AlertOctagon size={13} color={totals && (totals.dropin + totals.errin > 0) ? 'var(--status-critical)' : '#10b981'} />
+            <AlertOctagon size={13} color={totals && (totals.dropin + totals.errin > 0) ? 'var(--status-critical)' : 'var(--status-ok)'} />
             <span>DROPS & ERRORS</span>
           </div>
           <div className="noc-total-val mono" style={{ color: totals && (totals.dropin + totals.errin > 0) ? 'var(--status-critical)' : 'var(--text-main)' }}>

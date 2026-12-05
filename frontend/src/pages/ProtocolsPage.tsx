@@ -112,7 +112,7 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary })
 
       {/* Error banner if fetch fails */}
       {error && (
-        <div style={{ padding: '10px 14px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid var(--status-critical)', borderRadius: '6px', color: 'var(--status-critical)', fontSize: '12px' }}>
+        <div style={{ padding: '10px 14px', background: 'var(--status-critical-bg)', border: '1px solid var(--status-critical-border)', borderRadius: '6px', color: 'var(--status-critical)', fontSize: '12px' }}>
           {error}
         </div>
       )}

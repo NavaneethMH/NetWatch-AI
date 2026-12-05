@@ -1,52 +1,54 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { 
-  Activity, 
-  Wifi, 
-  WifiOff, 
-  RefreshCw, 
-  Database, 
+import React from 'react';
+import {
+  Activity,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  Database,
   Radio,
-  Key
+  Key,
+  Menu,
+  X
 } from 'lucide-react';
 import type { ConnectionState } from '../../types/telemetry';
-import { AuthModal } from '../modals/AuthModal';
-import { checkSession } from '../../utils/auth';
 
 interface HeaderProps {
   connState: ConnectionState;
   activeInterface: string;
   lastSyncFormatted: string;
+  hasSession: boolean;
+  navOpen: boolean;
+  navId: string;
+  onToggleNav: () => void;
+  onOpenAuth: () => void;
   onReconnect: () => void;
-  onAuthSaved?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   connState,
   activeInterface,
   lastSyncFormatted,
+  hasSession,
+  navOpen,
+  navId,
+  onToggleNav,
+  onOpenAuth,
   onReconnect,
-  onAuthSaved
 }) => {
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [hasSession, setHasSession] = useState(false);
-
-  const refreshSession = useCallback(() => {
-    checkSession().then(status => setHasSession(status.authenticated));
-  }, []);
-
-  useEffect(() => {
-    refreshSession();
-  }, [refreshSession]);
-
-  const handleSaved = useCallback((authenticated: boolean) => {
-    setHasSession(authenticated);
-    if (onAuthSaved) onAuthSaved();
-  }, [onAuthSaved]);
-
   return (
     <header className="noc-header">
       <div className="noc-header-brand">
-        <div className="noc-logo-badge">
+        <button
+          type="button"
+          className="noc-btn-icon noc-menu-btn"
+          onClick={onToggleNav}
+          aria-expanded={navOpen}
+          aria-controls={navId}
+          aria-label={navOpen ? 'Close navigation' : 'Open navigation'}
+        >
+          {navOpen ? <X size={15} aria-hidden="true" /> : <Menu size={15} aria-hidden="true" />}
+        </button>
+        <div className="noc-logo-badge" aria-hidden="true">
           <Activity size={16} strokeWidth={2.6} />
         </div>
         <div className="noc-brand-text">
@@ -59,44 +61,46 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="noc-header-controls">
         <div className="noc-badge noc-badge-adapter" title="Primary active interface">
-          <Radio size={12} color="var(--accent-cyan)" />
+          <Radio size={12} color="var(--accent-cyan)" aria-hidden="true" />
           <span className="mono">{activeInterface}</span>
         </div>
 
-        <div className="noc-badge noc-badge-db" title="Autonomous SQLite WAL Persistence Engine">
-          <Database size={12} color="#10b981" />
+        <div className="noc-badge noc-badge-db" title="Telemetry is stored in a local SQLite database">
+          <Database size={12} color="var(--status-ok)" aria-hidden="true" />
           <span>SQLITE WAL</span>
         </div>
 
-        {connState === 'LIVE' && (
-          <div className="noc-badge badge-live" title="Real-time WebSocket stream active">
-            <span className="pulse-dot"></span>
-            <Wifi size={12} />
-            <span>LIVE</span>
-          </div>
-        )}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {connState === 'LIVE' && (
+            <div className="noc-badge badge-live" title="Receiving live updates">
+              <span className="pulse-dot" aria-hidden="true"></span>
+              <Wifi size={12} aria-hidden="true" />
+              <span>LIVE</span>
+            </div>
+          )}
 
-        {connState === 'DELAYED' && (
-          <div className="noc-badge badge-warning" title="No telemetry arrived for >4.5s">
-            <span className="pulse-dot" style={{ backgroundColor: 'var(--status-warning)' }}></span>
-            <span>DELAYED</span>
-          </div>
-        )}
+          {connState === 'DELAYED' && (
+            <div className="noc-badge badge-warning" title="No update for more than 4.5 seconds">
+              <span className="pulse-dot" style={{ backgroundColor: 'var(--status-warning)' }} aria-hidden="true"></span>
+              <span>DELAYED</span>
+            </div>
+          )}
 
-        {connState === 'CONNECTING' && (
-          <div className="noc-badge badge-info" title="Establishing WebSocket handshake">
-            <RefreshCw size={11} className="animate-spin" />
-            <span>CONNECTING</span>
-          </div>
-        )}
+          {connState === 'CONNECTING' && (
+            <div className="noc-badge badge-info" title="Connecting to the live stream">
+              <RefreshCw size={11} className="animate-spin" aria-hidden="true" />
+              <span>CONNECTING</span>
+            </div>
+          )}
 
-        {connState === 'OFFLINE' && (
-          <div className="noc-badge badge-critical" title="Disconnected from /ws/telemetry">
-            <span className="pulse-dot" style={{ backgroundColor: 'var(--status-critical)' }}></span>
-            <WifiOff size={12} />
-            <span>OFFLINE</span>
-          </div>
-        )}
+          {connState === 'OFFLINE' && (
+            <div className="noc-badge badge-critical" title="Not receiving live updates">
+              <span className="pulse-dot" style={{ backgroundColor: 'var(--status-critical)' }} aria-hidden="true"></span>
+              <WifiOff size={12} aria-hidden="true" />
+              <span>OFFLINE</span>
+            </div>
+          )}
+        </div>
 
         <div className="noc-sync-info">
           <span className="noc-sync-label">Updated</span>
@@ -104,32 +108,26 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <button
-          onClick={() => setIsAuthOpen(true)}
-          className={`noc-btn-icon ${hasSession ? 'active-key' : ''}`}
-          title={hasSession ? 'Operator session active' : 'Sign in with the operator API key'}
-          style={hasSession ? { color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.4)' } : undefined}
+          type="button"
+          onClick={onOpenAuth}
+          className={`noc-btn-icon${hasSession ? ' is-signed-in' : ''}`}
+          title={hasSession ? 'Signed in' : 'Sign in'}
+          aria-label={hasSession ? 'Signed in. Manage session' : 'Sign in'}
           id="header-auth-btn"
         >
-          <Key size={13} />
+          <Key size={13} aria-hidden="true" />
         </button>
 
         <button
+          type="button"
           onClick={onReconnect}
           className="noc-btn-icon"
-          title="Reconnect WebSocket stream"
+          title="Reconnect live stream"
+          aria-label="Reconnect live stream"
         >
-          <RefreshCw size={13} />
+          <RefreshCw size={13} aria-hidden="true" />
         </button>
       </div>
-
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => {
-          setIsAuthOpen(false);
-          refreshSession();
-        }}
-        onSaved={handleSaved}
-      />
     </header>
   );
 };

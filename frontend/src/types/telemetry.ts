@@ -232,6 +232,15 @@ export interface WebSocketTelemetryMessage {
 
 export type ConnectionState = 'CONNECTING' | 'LIVE' | 'DELAYED' | 'OFFLINE';
 
+/** Why the live stream is down: not signed in, or the backend cannot be reached. */
+export type ConnectionIssue = 'auth' | 'unreachable' | null;
+
+/** Short rolling histories for the overview sparklines (oldest first). */
+export interface MetricHistory {
+  latency: number[];
+  cpu: number[];
+}
+
 export interface ChartDataPoint {
   time: string;
   timestamp: number;

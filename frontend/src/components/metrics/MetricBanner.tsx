@@ -1,108 +1,134 @@
 import React from 'react';
-import { 
-  TrendingDown, 
-  TrendingUp, 
-  Cpu, 
-  Layers, 
-  HardDrive, 
+import {
+  TrendingDown,
+  TrendingUp,
+  Cpu,
+  Layers,
+  HardDrive,
   Clock,
   Activity
 } from 'lucide-react';
-import type { SystemTelemetry, NetworkThroughput, LatencySnapshot } from '../../types/telemetry';
+import type {
+  SystemTelemetry,
+  NetworkThroughput,
+  LatencySnapshot,
+  ChartDataPoint,
+  MetricHistory,
+} from '../../types/telemetry';
 import { formatBytes, formatUptime } from '../../utils/formatters';
+import { LiveValue, Skeleton, Sparkline } from './Sparkline';
 
 interface MetricBannerProps {
   system: SystemTelemetry | null;
   network: NetworkThroughput | null;
   latency: LatencySnapshot | null;
   isOffline: boolean;
+  liveChartPoints?: ChartDataPoint[];
+  metricHistory?: MetricHistory;
 }
+
+const isNum = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
 
 export const MetricBanner: React.FC<MetricBannerProps> = ({
   system,
   network,
   latency,
-  isOffline
+  isOffline,
+  liveChartPoints = [],
+  metricHistory,
 }) => {
+  /**
+   * Shows a value once it exists. Before the first sample: a loading
+   * placeholder while connecting, a dash once we know we are offline.
+   * After that, the last known value stays visible (dimmed when offline).
+   */
+  const show = (ready: boolean, render: () => React.ReactNode, width = '5ch') => {
+    if (ready) return render();
+    if (isOffline) return '—';
+    return <Skeleton width={width} />;
+  };
+
+  const networkUnit = isOffline
+    ? (network ? 'last known' : '')
+    : network?.status === 'WARMING_UP' ? 'warming up' : network?.status === 'RESET' ? 'reset' : 'Mbps';
+
+  const latencyValue = isNum(latency?.latency_last_ms) ? latency.latency_last_ms : latency?.latency_avg_ms;
+  const latencyUnit = isOffline
+    ? (isNum(latencyValue) ? 'last known' : '')
+    : latency?.is_stale ? 'stale'
+    : latency?.status === 'WARMING_UP' ? 'warming up'
+    : latency?.status === 'UNREACHABLE' ? 'unreachable'
+    : latency?.status === 'PARTIAL' ? 'partial'
+    : latency?.status === 'ERROR' ? 'error'
+    : 'ms';
+
+  const cpu = system?.cpu.usage_percent;
+  const stale = isOffline ? ' is-stale' : '';
+
   return (
-    <div className="noc-metric-banner">
+    <section className={`noc-metric-banner${stale}`} aria-label="Live host and network metrics">
       <div className="noc-banner-cell highlight-dl">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <TrendingDown size={14} className="color-dl" />
+            <TrendingDown size={14} className="color-dl" aria-hidden="true" />
             <span>DOWNLOAD</span>
           </div>
           <span className="noc-cell-delta mono">
-            {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : '—'}
+            {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : ''}
           </span>
         </div>
         <div className="noc-cell-body">
-          <span className="noc-cell-value mono color-dl">
-            {isOffline ? '—' : network?.download_mbps !== null && network?.download_mbps !== undefined 
-              ? network.download_mbps.toFixed(3) 
-              : '—'}
-          </span>
-          <span className="noc-cell-unit">
-            {isOffline ? 'OFFLINE' : network?.status === 'WARMING_UP' ? 'WARMING UP' : network?.status === 'RESET' ? 'RESET' : 'Mbps'}
-          </span>
+          <LiveValue value={network?.download_mbps} minDelta={1} className="noc-cell-value mono color-dl">
+            {show(isNum(network?.download_mbps), () => network!.download_mbps!.toFixed(3), '6ch')}
+          </LiveValue>
+          <span className="noc-cell-unit">{networkUnit}</span>
         </div>
+        <Sparkline values={liveChartPoints.map(p => p.download)} color="var(--color-dl)" min={0} />
         <div className="noc-cell-sub mono">
-          {network ? formatBytes(network.bytes_recv_total) : '—'}
+          {network ? `${formatBytes(network.bytes_recv_total)} received` : show(false, () => null, '9ch')}
         </div>
       </div>
 
       <div className="noc-banner-cell highlight-ul">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <TrendingUp size={14} className="color-ul" />
+            <TrendingUp size={14} className="color-ul" aria-hidden="true" />
             <span>UPLOAD</span>
           </div>
           <span className="noc-cell-delta mono">
-            {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : '—'}
+            {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : ''}
           </span>
         </div>
         <div className="noc-cell-body">
-          <span className="noc-cell-value mono color-ul">
-            {isOffline ? '—' : network?.upload_mbps !== null && network?.upload_mbps !== undefined 
-              ? network.upload_mbps.toFixed(3) 
-              : '—'}
-          </span>
-          <span className="noc-cell-unit">
-            {isOffline ? 'OFFLINE' : network?.status === 'WARMING_UP' ? 'WARMING UP' : network?.status === 'RESET' ? 'RESET' : 'Mbps'}
-          </span>
+          <LiveValue value={network?.upload_mbps} minDelta={1} className="noc-cell-value mono color-ul">
+            {show(isNum(network?.upload_mbps), () => network!.upload_mbps!.toFixed(3), '6ch')}
+          </LiveValue>
+          <span className="noc-cell-unit">{networkUnit}</span>
         </div>
+        <Sparkline values={liveChartPoints.map(p => p.upload)} color="var(--color-ul)" min={0} />
         <div className="noc-cell-sub mono">
-          {network ? formatBytes(network.bytes_sent_total) : '—'}
+          {network ? `${formatBytes(network.bytes_sent_total)} sent` : show(false, () => null, '9ch')}
         </div>
       </div>
 
       <div className="noc-banner-cell">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <Activity size={14} color="#f43f5e" />
+            <Activity size={14} color="#f43f5e" aria-hidden="true" />
             <span>LATENCY</span>
           </div>
-          <span className="noc-cell-sub-info mono">
-            {latency?.target || '—'}
-          </span>
+          <span className="noc-cell-sub-info mono">{latency?.target ?? ''}</span>
         </div>
         <div className="noc-cell-body">
-          <span className="noc-cell-value mono">
-            {isOffline ? '—' : latency?.latency_last_ms !== null && latency?.latency_last_ms !== undefined 
-              ? `${latency.latency_last_ms.toFixed(0)}` 
-              : latency?.latency_avg_ms !== null && latency?.latency_avg_ms !== undefined
-              ? `${latency.latency_avg_ms.toFixed(0)}`
-              : '—'}
-          </span>
-          <span className="noc-cell-unit">
-            {isOffline ? 'OFFLINE' : latency?.is_stale ? 'STALE' : latency?.status === 'WARMING_UP' ? 'WARMING UP' : latency?.status === 'UNREACHABLE' ? 'UNREACHABLE' : latency?.status === 'PARTIAL' ? 'PARTIAL' : latency?.status === 'ERROR' ? 'ERROR' : 'ms'}
-          </span>
+          <LiveValue value={latencyValue} minDelta={20} threshold={0.5} className="noc-cell-value mono">
+            {show(isNum(latencyValue), () => latencyValue!.toFixed(0), '3ch')}
+          </LiveValue>
+          <span className="noc-cell-unit">{latencyUnit}</span>
         </div>
+        <Sparkline values={metricHistory?.latency ?? []} color="#f43f5e" min={0} />
         <div className="noc-cell-sub mono">
-          {isOffline ? '—' : latency?.packet_loss_percent !== null && latency?.packet_loss_percent !== undefined 
-            ? `Loss: ${latency.packet_loss_percent.toFixed(1)}%` 
-            : 'Loss: —'}
-          {latency?.probe_age_seconds !== null && latency?.probe_age_seconds !== undefined && !isOffline && (
+          {isNum(latency?.packet_loss_percent) ? `Loss: ${latency.packet_loss_percent.toFixed(1)}%` : 'Loss: —'}
+          {isNum(latency?.probe_age_seconds) && !isOffline && (
             <span style={{ marginLeft: '6px', opacity: 0.75 }}>
               ({latency.probe_age_seconds.toFixed(0)}s ago)
             </span>
@@ -113,57 +139,47 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
       <div className="noc-banner-cell">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <Cpu size={14} color="#a78bfa" />
+            <Cpu size={14} color="#a78bfa" aria-hidden="true" />
             <span>CPU UTILIZATION</span>
           </div>
           <span className="noc-cell-sub-info">
-            {system?.cpu.core_count_logical ? `${system.cpu.core_count_logical} Cores` : '—'}
+            {system?.cpu.core_count_logical ? `${system.cpu.core_count_logical} cores` : ''}
           </span>
         </div>
         <div className="noc-cell-body">
-          <span className="noc-cell-value mono">
-            {isOffline ? '—' : system?.cpu.usage_percent !== null && system?.cpu.usage_percent !== undefined
-              ? `${system.cpu.usage_percent}%`
-              : '—'}
-          </span>
+          <LiveValue value={cpu} minDelta={20} threshold={0} className="noc-cell-value mono">
+            {show(isNum(cpu), () => `${cpu}%`, '4ch')}
+          </LiveValue>
           <span className="noc-cell-unit">
-            {isOffline ? 'OFFLINE' : system?.cpu.is_ready ? 'LOAD' : 'PRIMING'}
+            {isOffline ? (isNum(cpu) ? 'last known' : '') : system?.cpu.is_ready === false ? 'priming' : 'load'}
           </span>
         </div>
-        <div className="noc-mini-bar">
-          <div 
-            className="noc-mini-bar-fill" 
-            style={{ 
-              width: !isOffline && system?.cpu.usage_percent ? `${Math.min(100, Math.max(3, system.cpu.usage_percent))}%` : '0%',
-              backgroundColor: '#a78bfa'
-            }} 
-          />
-        </div>
+        <Sparkline values={metricHistory?.cpu ?? []} color="#a78bfa" min={0} max={100} />
       </div>
 
       <div className="noc-banner-cell">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <Layers size={14} color="#60a5fa" />
+            <Layers size={14} color="#60a5fa" aria-hidden="true" />
             <span>SYSTEM RAM</span>
           </div>
           <span className="noc-cell-sub-info mono">
-            {system ? `${formatBytes(system.memory.used_bytes)} / ${formatBytes(system.memory.total_bytes)}` : '—'}
+            {system ? `${formatBytes(system.memory.used_bytes)} / ${formatBytes(system.memory.total_bytes)}` : ''}
           </span>
         </div>
         <div className="noc-cell-body">
           <span className="noc-cell-value mono">
-            {isOffline ? '—' : system ? `${system.memory.usage_percent}%` : '—'}
+            {show(!!system, () => `${system!.memory.usage_percent}%`, '4ch')}
           </span>
-          <span className="noc-cell-unit">USED</span>
+          <span className="noc-cell-unit">{system ? 'used' : ''}</span>
         </div>
-        <div className="noc-mini-bar">
-          <div 
-            className="noc-mini-bar-fill" 
-            style={{ 
-              width: !isOffline && system ? `${Math.min(100, Math.max(3, system.memory.usage_percent))}%` : '0%',
+        <div className="noc-mini-bar" role="presentation">
+          <div
+            className="noc-mini-bar-fill"
+            style={{
+              width: system ? `${Math.min(100, Math.max(3, system.memory.usage_percent))}%` : '0%',
               backgroundColor: '#60a5fa'
-            }} 
+            }}
           />
         </div>
       </div>
@@ -171,26 +187,24 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
       <div className="noc-banner-cell">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <HardDrive size={14} color="#34d399" />
+            <HardDrive size={14} color="#34d399" aria-hidden="true" />
             <span>DISK STORAGE</span>
           </div>
-          <span className="noc-cell-sub-info mono">
-            {system?.disk.mount_point || 'C:'}
-          </span>
+          <span className="noc-cell-sub-info mono">{system?.disk.mount_point ?? ''}</span>
         </div>
         <div className="noc-cell-body">
           <span className="noc-cell-value mono">
-            {isOffline ? '—' : system ? `${system.disk.usage_percent}%` : '—'}
+            {show(!!system, () => `${system!.disk.usage_percent}%`, '4ch')}
           </span>
-          <span className="noc-cell-unit">CAPACITY</span>
+          <span className="noc-cell-unit">{system ? 'full' : ''}</span>
         </div>
-        <div className="noc-mini-bar">
-          <div 
-            className="noc-mini-bar-fill" 
-            style={{ 
-              width: !isOffline && system ? `${Math.min(100, Math.max(3, system.disk.usage_percent))}%` : '0%',
+        <div className="noc-mini-bar" role="presentation">
+          <div
+            className="noc-mini-bar-fill"
+            style={{
+              width: system ? `${Math.min(100, Math.max(3, system.disk.usage_percent))}%` : '0%',
               backgroundColor: '#34d399'
-            }} 
+            }}
           />
         </div>
       </div>
@@ -198,19 +212,21 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
       <div className="noc-banner-cell">
         <div className="noc-cell-header">
           <div className="noc-cell-title">
-            <Clock size={14} color="#fbbf24" />
+            <Clock size={14} color="#fbbf24" aria-hidden="true" />
             <span>HOST UPTIME</span>
           </div>
         </div>
         <div className="noc-cell-body">
           <span className="noc-cell-value-compact mono">
-            {isOffline ? '—' : system ? formatUptime(system.system_uptime_seconds) : '—'}
+            {show(!!system, () => formatUptime(system!.system_uptime_seconds), '8ch')}
           </span>
         </div>
         <div className="noc-cell-sub mono">
-          Boot: {system ? new Date(system.boot_time_timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+          {system
+            ? `Booted ${new Date(system.boot_time_timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+            : ''}
         </div>
       </div>
-    </div>
+    </section>
   );
 };

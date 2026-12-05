@@ -55,12 +55,12 @@
 }
 
 .dist-segment--tcp   { background: var(--accent-cyan, #00e5ff); }
-.dist-segment--udp   { background: var(--status-warning, #f59e0b); }
+.dist-segment--udp   { background: var(--status-warning, var(--status-warning)); }
 .dist-segment--icmp  { background: #a855f7; }
 .dist-segment--other { background: #64748b; }
 
 .dist-segment--ipv4  { background: #3b82f6; }
-.dist-segment--ipv6  { background: #10b981; }
+.dist-segment--ipv6  { background: var(--status-ok); }
 
 .protocol-legend-list {
   display: flex;
@@ -93,7 +93,7 @@
 /* Permission warning banner */
 .perm-warning-banner {
   background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  border: 1px solid var(--status-warning-border);
   border-radius: var(--radius-sm, 6px);
   padding: 14px 18px;
   display: flex;
@@ -102,7 +102,7 @@
 }
 
 .perm-warning-icon {
-  color: var(--status-warning, #f59e0b);
+  color: var(--status-warning, var(--status-warning));
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -110,7 +110,7 @@
 .perm-warning-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--status-warning, #f59e0b);
+  color: var(--status-warning, var(--status-warning));
   margin: 0 0 4px 0;
 }
 

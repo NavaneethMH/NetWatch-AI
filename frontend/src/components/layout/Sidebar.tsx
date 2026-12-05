@@ -1,20 +1,23 @@
 import React from 'react';
-import { 
-  LayoutDashboard, 
-  Network, 
-  Layers, 
-  History, 
+import {
+  LayoutDashboard,
+  Network,
+  Layers,
+  History,
   Wifi,
-  Bell, 
-  GitCommit, 
+  Bell,
+  GitCommit,
   Activity,
-  BrainCircuit 
+  ShieldCheck
 } from 'lucide-react';
 import type { ActivePage } from '../../types/telemetry';
+import { pageHref, PAGE_TITLES } from '../../hooks/useHashRoute';
 
 interface SidebarProps {
+  id: string;
   activePage: ActivePage;
-  onSelectPage: (page: ActivePage) => void;
+  isOpen: boolean;
+  onNavigate: () => void;
   interfaceCount?: number;
   activeAlertCount?: number;
   onlineDeviceCount?: number;
@@ -22,118 +25,115 @@ interface SidebarProps {
   protocolStatus?: string;
 }
 
+interface NavEntry {
+  page: ActivePage;
+  icon: React.ReactNode;
+  counter?: React.ReactNode;
+  counterLabel?: string;
+  counterClass?: string;
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
+  id,
   activePage,
-  onSelectPage,
+  isOpen,
+  onNavigate,
   interfaceCount = 0,
   activeAlertCount = 0,
   onlineDeviceCount = 0,
   connectionCount = 0,
   protocolStatus = 'PERMISSION_REQUIRED',
 }) => {
+  const protocolsLive = protocolStatus === 'LIVE';
+
+  const entries: NavEntry[] = [
+    { page: 'overview', icon: <LayoutDashboard size={15} /> },
+    { page: 'network', icon: <Network size={15} /> },
+    {
+      page: 'interfaces',
+      icon: <Layers size={15} />,
+      counter: interfaceCount > 0 ? interfaceCount : undefined,
+      counterLabel: `${interfaceCount} interfaces`,
+    },
+    {
+      page: 'connections',
+      icon: <GitCommit size={15} />,
+      counter: connectionCount > 0 ? connectionCount : undefined,
+      counterLabel: `${connectionCount} connections`,
+    },
+    {
+      page: 'protocols',
+      icon: <Activity size={15} />,
+      counter: protocolsLive ? 'LIVE' : 'PERM',
+      counterLabel: protocolsLive ? 'capturing' : 'needs administrator rights',
+      counterClass: protocolsLive ? 'text-live' : '',
+    },
+    { page: 'history', icon: <History size={15} /> },
+    {
+      page: 'alerts',
+      icon: <Bell size={15} />,
+      counter: activeAlertCount > 0 ? activeAlertCount : undefined,
+      counterLabel: `${activeAlertCount} active alerts`,
+      counterClass: 'text-warning',
+    },
+    {
+      page: 'devices',
+      icon: <Wifi size={15} />,
+      counter: onlineDeviceCount > 0 ? onlineDeviceCount : undefined,
+      counterLabel: `${onlineDeviceCount} devices online`,
+    },
+  ];
+
   return (
-    <aside className="noc-sidebar">
+    <aside id={id} className={`noc-sidebar${isOpen ? ' is-open' : ''}`}>
+      <nav className="noc-nav-group" aria-label="Main">
+        <span className="noc-nav-label" aria-hidden="true">OPERATIONS</span>
+
+        {entries.map(entry => {
+          const active = activePage === entry.page;
+          return (
+            <a
+              key={entry.page}
+              href={pageHref(entry.page)}
+              className={`noc-nav-item${active ? ' active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              id={`nav-${entry.page}`}
+              onClick={onNavigate}
+            >
+              <span aria-hidden="true" style={{ display: 'flex' }}>{entry.icon}</span>
+              <span>{PAGE_TITLES[entry.page]}</span>
+              {entry.counter !== undefined && (
+                <>
+                  <span
+                    className={`noc-nav-counter mono ${entry.counterClass ?? ''}`}
+                    style={typeof entry.counter === 'string' ? { fontSize: '9px' } : undefined}
+                    aria-hidden="true"
+                  >
+                    {entry.counter}
+                  </span>
+                  <span className="sr-only">, {entry.counterLabel}</span>
+                </>
+              )}
+            </a>
+          );
+        })}
+      </nav>
+
       <div className="noc-nav-group">
-        <span className="noc-nav-label">OPERATIONS</span>
-        
-        <button
-          onClick={() => onSelectPage('overview')}
-          className={`noc-nav-item ${activePage === 'overview' ? 'active' : ''}`}
-        >
-          <LayoutDashboard size={15} />
-          <span>Overview</span>
-        </button>
-
-        <button
-          onClick={() => onSelectPage('network')}
-          className={`noc-nav-item ${activePage === 'network' ? 'active' : ''}`}
-        >
-          <Network size={15} />
-          <span>Network</span>
-        </button>
-
-        <button
-          onClick={() => onSelectPage('interfaces')}
-          className={`noc-nav-item ${activePage === 'interfaces' ? 'active' : ''}`}
-        >
-          <Layers size={15} />
-          <span>Interfaces</span>
-          {interfaceCount > 0 && (
-            <span className="noc-nav-counter mono">{interfaceCount}</span>
-          )}
-        </button>
-
-        <button
-          onClick={() => onSelectPage('connections')}
-          className={`noc-nav-item ${activePage === 'connections' ? 'active' : ''}`}
-          id="nav-connections"
-        >
-          <GitCommit size={15} />
-          <span>Connections</span>
-          {connectionCount > 0 && (
-            <span className="noc-nav-counter mono">{connectionCount}</span>
-          )}
-        </button>
-
-        <button
-          onClick={() => onSelectPage('protocols')}
-          className={`noc-nav-item ${activePage === 'protocols' ? 'active' : ''}`}
-          id="nav-protocols"
-        >
-          <Activity size={15} />
-          <span>Protocols</span>
-          <span className={`noc-nav-counter mono ${protocolStatus === 'LIVE' ? 'text-live' : ''}`} style={{ fontSize: '9px' }}>
-            {protocolStatus === 'LIVE' ? 'LIVE' : 'PERM'}
+        <span className="noc-nav-label">SECURITY</span>
+        <div className="noc-nav-item" style={{ cursor: 'default', opacity: 0.85 }}>
+          <ShieldCheck size={15} style={{ color: 'var(--accent-cyan)' }} aria-hidden="true" />
+          <span>Sessions & sign-in</span>
+          <span className="noc-badge-phase tone-ok" style={{ background: 'var(--tone-bg)', color: 'var(--tone)', borderColor: 'var(--tone-border)' }}>
+            ON
           </span>
-        </button>
-
-        <button
-          onClick={() => onSelectPage('history')}
-          className={`noc-nav-item ${activePage === 'history' ? 'active' : ''}`}
-        >
-          <History size={15} />
-          <span>History</span>
-        </button>
-
-        <button
-          onClick={() => onSelectPage('alerts')}
-          className={`noc-nav-item ${activePage === 'alerts' ? 'active' : ''}`}
-          id="nav-alerts"
-        >
-          <Bell size={15} />
-          <span>Alerts</span>
-          {activeAlertCount > 0 && (
-            <span className="noc-nav-counter mono text-warning">{activeAlertCount}</span>
-          )}
-        </button>
-
-        <button
-          onClick={() => onSelectPage('devices')}
-          className={`noc-nav-item ${activePage === 'devices' ? 'active' : ''}`}
-          id="nav-devices"
-        >
-          <Wifi size={15} />
-          <span>Devices</span>
-          {onlineDeviceCount > 0 && (
-            <span className="noc-nav-counter mono">{onlineDeviceCount}</span>
-          )}
-        </button>
-      </div>
-
-      <div className="noc-nav-group">
-        <span className="noc-nav-label">OPERATIONAL READINESS</span>
-
-        <div className="noc-nav-item" title="Phase 13 Hardened & Release Ready" style={{ cursor: 'default', opacity: 0.85 }}>
-          <BrainCircuit size={15} style={{ color: 'var(--accent-cyan)' }} />
-          <span>Security & Auth</span>
-          <span className="noc-badge-phase" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.3)' }}>P13 READY</span>
         </div>
       </div>
 
       <div className="noc-sidebar-footer">
         <div className="noc-host-chip">
-          <span className="noc-host-label">HOST SYSTEM</span>
-          <span className="noc-host-val mono">Windows x64 Localhost</span>
+          <span className="noc-host-label">HOST</span>
+          <span className="noc-host-val mono">{window.location.hostname || 'localhost'}</span>
         </div>
       </div>
     </aside>

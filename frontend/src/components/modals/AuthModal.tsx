@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Key, Shield, Check, X, Eye, EyeOff, AlertCircle, LogOut } from 'lucide-react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Key, Check, X, Eye, EyeOff, AlertCircle, LogOut, Loader2 } from 'lucide-react';
 import {
   AuthError,
-  checkKey,
   checkSession,
   loginWithKey,
   logout,
@@ -16,16 +15,37 @@ interface AuthModalProps {
 
 type Status = 'IDLE' | 'WORKING' | 'VALID' | 'INVALID';
 
+const describeError = (err: unknown): string => {
+  if (err instanceof AuthError) {
+    if (err.status === 401) return "That key doesn't match the server's key. Check for extra spaces.";
+    if (err.status === 403) return 'The server has no NETWATCH_API_KEY set. Add it to backend/.env and restart the backend.';
+    if (err.status === 429) return 'Too many attempts. Wait a minute, then try again.';
+    return err.message;
+  }
+  return "Can't reach the backend. Check that it is running, then try again.";
+};
+
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }) => {
   const [apiKey, setApiKey] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<Status>('IDLE');
   const [message, setMessage] = useState('');
   const [sessionActive, setSessionActive] = useState(false);
 
+  const titleId = useId();
+  const keyId = useId();
+  const codeId = useId();
+  const codeHintId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Reset the form each time the dialog opens, and learn whether a session exists.
   useEffect(() => {
     if (!isOpen) return;
     setApiKey('');
+    setTotpCode('');
+    setShowKey(false);
     setStatus('IDLE');
     setMessage('');
     let cancelled = false;
@@ -37,53 +57,66 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
     };
   }, [isOpen]);
 
+  // Focus the key field on open, close on Escape, keep Tab inside the dialog,
+  // and give focus back to whatever opened the dialog.
+  useEffect(() => {
+    if (!isOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    inputRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      opener?.focus?.();
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
-  const describeError = (err: unknown): string => {
-    if (err instanceof AuthError) {
-      if (err.status === 401) return 'Authentication failed: invalid operator key.';
-      if (err.status === 403) return 'Access denied: the server has no NETWATCH_API_KEY configured.';
-      if (err.status === 429) return 'Rate limited by the server. Wait a moment and try again.';
-      return err.message;
-    }
-    return 'Could not connect to the backend server.';
-  };
+  const busy = status === 'WORKING';
 
-  const handleLogin = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
     if (!apiKey.trim()) {
       setStatus('INVALID');
-      setMessage('Enter the operator key to sign in.');
+      setMessage('Paste the operator key first.');
+      inputRef.current?.focus();
       return;
     }
     setStatus('WORKING');
-    setMessage('Exchanging key for a secure session...');
+    setMessage('Signing in…');
     try {
-      await loginWithKey(apiKey);
+      await loginWithKey(apiKey.trim(), totpCode.trim() || undefined);
       setSessionActive(true);
       setStatus('VALID');
-      setMessage('Signed in. The key is no longer stored in the browser.');
+      setMessage('Signed in.');
       window.setTimeout(() => {
         if (onSaved) onSaved(true);
         onClose();
-      }, 700);
-    } catch (err) {
-      setStatus('INVALID');
-      setMessage(describeError(err));
-    }
-  };
-
-  const handleTest = async () => {
-    if (!apiKey.trim()) {
-      setStatus('INVALID');
-      setMessage('Enter a key to test.');
-      return;
-    }
-    setStatus('WORKING');
-    setMessage('Validating key...');
-    try {
-      await checkKey(apiKey);
-      setStatus('VALID');
-      setMessage('Key is valid.');
+      }, 600);
     } catch (err) {
       setStatus('INVALID');
       setMessage(describeError(err));
@@ -92,7 +125,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
 
   const handleLogout = async () => {
     setStatus('WORKING');
-    setMessage('Closing session...');
+    setMessage('Signing out…');
     await logout();
     setSessionActive(false);
     setStatus('IDLE');
@@ -101,137 +134,142 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
     onClose();
   };
 
-  const busy = status === 'WORKING';
+  const tone =
+    status === 'VALID' ? 'tone-ok' : status === 'WORKING' ? 'tone-info' : 'tone-critical';
 
   return (
     <div className="noc-modal-backdrop" onClick={onClose}>
-      <div className="noc-modal-content" onClick={e => e.stopPropagation()} style={{ maxWidth: '480px' }}>
-        <div className="noc-modal-header">
-          <div className="noc-modal-title-group">
-            <Key size={18} style={{ color: 'var(--accent-cyan)' }} />
-            <h3 className="noc-modal-title">Operator Session</h3>
-          </div>
-          <button className="noc-modal-close" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="noc-modal-body">
-          <p className="noc-modal-message">
-            Sign in with the <strong style={{ color: 'var(--accent-cyan)' }}>NETWATCH_API_KEY</strong> configured
-            on your server. The key is exchanged for a signed, <strong style={{ color: 'var(--text-main)' }}>HttpOnly
-            session cookie</strong> — it is never written to sessionStorage, localStorage, or URLs. Privileged
-            actions such as manual LAN rescans and alert acknowledgments use this session.
-          </p>
-
-          {sessionActive && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '12px',
-              padding: '8px 12px',
-              borderRadius: '4px',
-              background: 'rgba(16, 185, 129, 0.12)',
-              color: '#10b981',
-              border: '1px solid rgba(16, 185, 129, 0.3)'
-            }}>
-              <Check size={14} />
-              <span>An operator session is active in this browser.</span>
+      <div
+        ref={dialogRef}
+        className="noc-modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={e => e.stopPropagation()}
+        style={{ maxWidth: '440px' }}
+      >
+        <form className="noc-auth-form" onSubmit={handleSubmit} noValidate>
+          <div className="noc-modal-header">
+            <div className="noc-modal-title-group">
+              <Key size={18} style={{ color: 'var(--accent-cyan)' }} aria-hidden="true" />
+              <h2 className="noc-modal-title" id={titleId}>
+                {sessionActive ? 'Signed in' : 'Sign in'}
+              </h2>
             </div>
-          )}
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', letterSpacing: '0.05em' }}>
-              OPERATOR API KEY
-            </label>
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-              <input
-                type={showKey ? 'text' : 'password'}
-                value={apiKey}
-                onChange={e => setApiKey(e.target.value)}
-                placeholder="Enter server API key..."
-                className="devices-search-input mono"
-                style={{ width: '100%', paddingRight: '40px', fontSize: '13px' }}
-                autoFocus
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !busy) void handleLogin();
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowKey(!showKey)}
-                style={{
-                  position: 'absolute',
-                  right: '8px',
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer'
-                }}
-                title={showKey ? 'Hide key' : 'Show key'}
-              >
-                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-          </div>
-
-          {status !== 'IDLE' && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '12px',
-              padding: '8px 12px',
-              borderRadius: '4px',
-              background: status === 'VALID' ? 'rgba(16, 185, 129, 0.12)' : status === 'WORKING' ? 'rgba(0, 212, 255, 0.1)' : 'rgba(239, 68, 68, 0.12)',
-              color: status === 'VALID' ? '#10b981' : status === 'WORKING' ? 'var(--accent-cyan)' : '#ef4444',
-              border: `1px solid ${status === 'VALID' ? 'rgba(16, 185, 129, 0.3)' : status === 'WORKING' ? 'rgba(0, 212, 255, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`
-            }}>
-              {status === 'VALID' ? <Check size={14} /> : status === 'WORKING' ? <Shield size={14} /> : <AlertCircle size={14} />}
-              <span>{message}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="noc-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={handleTest}
-              className="noc-btn-secondary"
-              disabled={busy || !apiKey.trim()}
-            >
-              Test Key
+            <button type="button" className="noc-modal-close" onClick={onClose} aria-label="Close">
+              <X size={16} aria-hidden="true" />
             </button>
-            {sessionActive && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="noc-btn-secondary"
-                disabled={busy}
-                style={{ color: 'var(--status-critical)' }}
-              >
-                <LogOut size={13} /> Sign Out
-              </button>
+          </div>
+
+          <div className="noc-modal-body">
+            {sessionActive ? (
+              <div className="noc-notice tone-ok">
+                <Check size={14} aria-hidden="true" />
+                <span>This browser has an operator session. Sign in again only to replace it.</span>
+              </div>
+            ) : (
+              <p className="noc-auth-lead">
+                Paste the operator key from <code>NETWATCH_API_KEY</code> in <code>backend/.env</code>.
+              </p>
             )}
+
+            <div className="noc-field">
+              <label className="noc-field__label" htmlFor={keyId}>Operator key</label>
+              <div className="noc-field__control">
+                <input
+                  ref={inputRef}
+                  id={keyId}
+                  type={showKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={e => setApiKey(e.target.value)}
+                  className="devices-search-input mono has-toggle"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={status === 'INVALID' ? true : undefined}
+                />
+                <button
+                  type="button"
+                  className="noc-field__toggle"
+                  onClick={() => setShowKey(v => !v)}
+                  aria-label={showKey ? 'Hide key' : 'Show key'}
+                  aria-pressed={showKey}
+                >
+                  {showKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="noc-field">
+              <label className="noc-field__label" htmlFor={codeId}>One-time code (optional)</label>
+              <div className="noc-field__control">
+                <input
+                  id={codeId}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]*"
+                  maxLength={8}
+                  value={totpCode}
+                  onChange={e => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                  className="devices-search-input mono"
+                  aria-describedby={codeHintId}
+                  style={{ maxWidth: '12ch' }}
+                />
+              </div>
+              <span className="noc-field__hint" id={codeHintId}>
+                Only if two-factor sign-in is turned on.
+              </span>
+            </div>
+
+            <div aria-live="polite">
+              {status !== 'IDLE' && (
+                <div className={`noc-notice ${tone}`}>
+                  {status === 'VALID' ? (
+                    <Check size={14} aria-hidden="true" />
+                  ) : status === 'WORKING' ? (
+                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} aria-hidden="true" />
+                  )}
+                  <span>{message}</span>
+                </div>
+              )}
+            </div>
+
+            <details className="noc-auth-more">
+              <summary>How sign-in works</summary>
+              <p>
+                The key is swapped for a signed, HttpOnly session cookie. The key itself is never
+                saved in the browser or put in a URL. Rescanning the LAN and acknowledging alerts
+                use this session.
+              </p>
+            </details>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button className="noc-btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              className="noc-btn-ack"
-              style={{ background: '#10b981', color: '#fff', borderColor: '#059669' }}
-              onClick={handleLogin}
-              disabled={busy}
-            >
-              {status === 'VALID' ? <Check size={14} /> : <Shield size={14} />}
-              <span>{status === 'VALID' ? 'Signed In' : busy ? 'Signing In...' : 'Sign In'}</span>
-            </button>
+          <div className="noc-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              {sessionActive && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="noc-btn-secondary noc-btn-danger-text"
+                  disabled={busy}
+                >
+                  <LogOut size={13} aria-hidden="true" /> Sign out
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button type="button" className="noc-btn-secondary" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="noc-btn-primary" disabled={busy}>
+                {status === 'VALID' ? 'Signed in' : busy ? 'Signing in…' : 'Sign in'}
+              </button>
+            </div>
           </div>
-        </div>
+        </form>
       </div>
     </div>
   );
