@@ -14,7 +14,10 @@ export type AuthMethod = 'cookie' | 'header' | null;
 export interface SessionStatus {
   authenticated: boolean;
   authMethod: AuthMethod;
+  /** Configured session length in seconds (not the time remaining). */
   expiresIn: number | null;
+  /** Whether sign-in needs a one-time code. Known only while signed in. */
+  mfaRequired: boolean | null;
 }
 
 const SESSION_ENDPOINT = '/api/auth/session';
@@ -24,6 +27,7 @@ const UNAUTHENTICATED: SessionStatus = {
   authenticated: false,
   authMethod: null,
   expiresIn: null,
+  mfaRequired: null,
 };
 
 export class AuthError extends Error {
@@ -41,6 +45,7 @@ function sessionStatusFrom(data: any): SessionStatus {
     authenticated: true,
     authMethod: (data?.auth_method as AuthMethod) ?? null,
     expiresIn: typeof data?.expires_in === 'number' ? data.expires_in : null,
+    mfaRequired: typeof data?.mfa_required === 'boolean' ? data.mfa_required : null,
   };
 }
 
@@ -113,6 +118,20 @@ export async function logout(): Promise<void> {
     });
   } catch {
     // Best effort: the local UI still treats the session as closed.
+  }
+}
+
+/**
+ * Revoke every operator session on the server, in every browser and device,
+ * including this one. Throws AuthError when the server refuses.
+ */
+export async function logoutAll(): Promise<void> {
+  const res = await fetch(apiUrl('/api/auth/logout-all'), {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new AuthError(await readDetail(res), res.status);
   }
 }
 

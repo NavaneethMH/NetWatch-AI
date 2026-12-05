@@ -11,6 +11,7 @@ export const PAGES: readonly ActivePage[] = [
   'history',
   'alerts',
   'devices',
+  'security',
 ];
 
 export const PAGE_TITLES: Record<ActivePage, string> = {
@@ -22,6 +23,7 @@ export const PAGE_TITLES: Record<ActivePage, string> = {
   history: 'History',
   alerts: 'Alerts',
   devices: 'Devices',
+  security: 'Security',
   insights: 'Insights',
 };
 
