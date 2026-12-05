@@ -69,7 +69,16 @@ def _aggregate(vals: list) -> MetricAggregate:
 
 
 def _raw_conn() -> sqlite3.Connection:
-    """Open a direct read-only SQLite connection bypassing SQLAlchemy."""
+    """Open a direct read-only SQLite connection bypassing SQLAlchemy.
+
+    The retention and coverage queries use SQLite-specific pragmas. Refuse to run
+    against a different backend instead of silently issuing invalid SQL.
+    """
+    if engine.url.get_backend_name() != "sqlite":
+        raise RuntimeError(
+            "Retention analytics currently require SQLite. "
+            f"Configured backend: {engine.url.get_backend_name()}."
+        )
     db_path = engine.url.database
     if not db_path:
         db_url: str = str(engine.url)

@@ -47,9 +47,9 @@ class TelemetryStorageWorker:
             return
 
         Base.metadata.create_all(bind=engine)
-        # Apply restrictive permissions (0600) on POSIX
-        if os.name != "nt":
-            db_path = settings.SQLITE_URL.replace("sqlite:///", "")
+        # Apply restrictive permissions (0600) on POSIX SQLite deployments.
+        if os.name != "nt" and settings.DATABASE_URL.startswith("sqlite"):
+            db_path = settings.DATABASE_URL.replace("sqlite:///", "").replace("sqlite://", "")
             if os.path.exists(db_path):
                 try:
                     os.chmod(db_path, 0o600)

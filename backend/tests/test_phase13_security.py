@@ -169,13 +169,36 @@ def test_production_without_key_fails_closed(monkeypatch):
 
 
 def test_public_paths_remain_open_without_key(monkeypatch):
-    """Health and docs paths stay public even when no key is configured."""
+    """Health and (when enabled) docs paths stay public even with no key."""
     monkeypatch.setattr(settings, "API_KEY", "")
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "PUBLIC_HEALTH", True)
+    monkeypatch.setattr(settings, "ENABLE_DOCS", True)
 
     assert client.get("/api/health").status_code == 200
     assert client.get("/").status_code in (200, 404)  # root may or may not serve content
     assert client.get("/openapi.json").status_code == 200
+
+
+def test_docs_hidden_when_disabled(monkeypatch):
+    """Disabled docs must 404 rather than advertise the API schema."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "ENABLE_DOCS", False)
+
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        res = client.get(path)
+        assert res.status_code == 404, path
+
+
+def test_public_health_can_be_disabled(monkeypatch):
+    """When NETWATCH_PUBLIC_HEALTH is off, /api/health requires authentication."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "PUBLIC_HEALTH", False)
+
+    assert client.get("/api/health").status_code == 401
+    assert client.get(
+        "/api/health", headers={"X-NetWatch-Key": VALID_KEY}
+    ).status_code == 200
 
 
 def test_read_endpoints_require_auth(monkeypatch):
@@ -327,13 +350,12 @@ def test_ws_ticket_is_single_use(monkeypatch):
 
 def test_ws_ticket_expires(monkeypatch):
     """Expired tickets fail closed."""
-    import time
     import backend.core.security as security
 
     monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    # A negative TTL mints an already-expired ticket without sleeping.
+    monkeypatch.setattr(security, "WS_TICKET_TTL_SECONDS", -1)
     ticket, _ = security.issue_ws_ticket()
-    # Force expiry without sleeping.
-    security._WS_TICKETS[ticket] = time.time() - 1
 
     assert security.consume_ws_ticket(ticket) is False
     with pytest.raises(WebSocketDisconnect):
@@ -395,10 +417,8 @@ def test_ws_accepts_session_cookie(monkeypatch):
 
 def test_rate_limit_blocks_after_threshold(monkeypatch):
     """The sliding-window limiter rejects requests once the cap is reached."""
-    import collections
     import backend.core.security as security
 
-    monkeypatch.setattr(security, "_RATE_LIMIT_STORE", collections.defaultdict(list))
     monkeypatch.setattr(security, "RATE_LIMIT_MAX", 2)
     monkeypatch.setattr(security, "RATE_LIMIT_WINDOW_SECONDS", 60)
 
@@ -407,3 +427,102 @@ def test_rate_limit_blocks_after_threshold(monkeypatch):
     assert security.check_rate_limit("unit-test-ip") is False
     # A different client is unaffected.
     assert security.check_rate_limit("other-ip") is True
+
+
+# ─── 6. Server-side session revocation ────────────────────────────────────────
+
+def test_logout_revokes_session_server_side(monkeypatch):
+    """A logged-out token stays invalid even if the cookie is replayed."""
+    from backend.core.security import SESSION_COOKIE_NAME
+
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 200
+    stolen = client.cookies.get(SESSION_COOKIE_NAME)
+    assert stolen
+
+    assert client.delete("/api/auth/session").status_code == 200
+
+    # Re-inject the exact token: the nonce was revoked server-side.
+    client.cookies.set(SESSION_COOKIE_NAME, stolen)
+    assert client.get("/api/system/current").status_code == 401
+
+
+def test_logout_all_revokes_every_session(monkeypatch):
+    """POST /api/auth/logout-all invalidates all outstanding sessions."""
+    from backend.core.security import SESSION_COOKIE_NAME
+
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 200
+    old_token = client.cookies.get(SESSION_COOKIE_NAME)
+    assert old_token
+
+    res = client.post(
+        "/api/auth/logout-all", headers={"X-NetWatch-Key": VALID_KEY}
+    )
+    assert res.status_code == 200
+    assert res.json()["sessions_revoked"] is True
+
+    client.cookies.set(SESSION_COOKIE_NAME, old_token)
+    assert client.get("/api/system/current").status_code == 401
+
+
+def test_logout_all_requires_authentication(monkeypatch):
+    """logout-all cannot be triggered anonymously."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    assert client.post("/api/auth/logout-all").status_code == 401
+
+
+# ─── 7. Login lockout & MFA ───────────────────────────────────────────────────
+
+def test_login_lockout_after_repeated_failures(monkeypatch):
+    """Repeated bad logins temporarily lock the client out."""
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "LOGIN_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(settings, "LOGIN_LOCKOUT_SECONDS", 60)
+
+    assert client.post("/api/auth/session", json={"api_key": "wrong"}).status_code == 401
+    assert client.post("/api/auth/session", json={"api_key": "wrong"}).status_code == 401
+    # Now even the correct key is refused until the lockout expires.
+    locked = client.post("/api/auth/session", json={"api_key": VALID_KEY})
+    assert locked.status_code == 429
+    assert "Retry-After" in locked.headers
+
+
+def test_totp_required_when_configured(monkeypatch):
+    """Browser logins must present a valid one-time code when TOTP is enabled."""
+    from backend.core.totp import generate_secret, totp_code
+
+    secret = generate_secret()
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "TOTP_SECRET", secret)
+    monkeypatch.setattr(settings, "LOGIN_MAX_ATTEMPTS", 5)
+
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 401
+    assert client.post(
+        "/api/auth/session", json={"api_key": VALID_KEY, "totp_code": "000000"}
+    ).status_code in (401, 429)
+
+    ok = client.post(
+        "/api/auth/session",
+        json={"api_key": VALID_KEY, "totp_code": totp_code(secret)},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["mfa_required"] is True
+
+
+# ─── 8. Key rotation grace ────────────────────────────────────────────────────
+
+def test_previous_key_accepted_during_rotation(monkeypatch):
+    """NETWATCH_API_KEY_PREVIOUS keeps the old header valid during rotation."""
+    monkeypatch.setattr(settings, "API_KEY", "new-rotation-key")
+    monkeypatch.setattr(settings, "API_KEY_PREVIOUS", ["old-rotation-key"])
+
+    assert client.get(
+        "/api/system/current", headers={"X-NetWatch-Key": "new-rotation-key"}
+    ).status_code == 200
+    assert client.get(
+        "/api/system/current", headers={"X-NetWatch-Key": "old-rotation-key"}
+    ).status_code == 200
+    assert client.get(
+        "/api/system/current", headers={"X-NetWatch-Key": "unknown"}
+    ).status_code == 401

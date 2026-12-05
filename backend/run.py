@@ -1,0 +1,42 @@
+"""NetWatch AI backend launcher.
+
+This entry point exists so the batch/shell launchers inherit the same
+configuration the application sees, including the optional TLS settings loaded
+from ``backend/.env``. Uvicorn's CLI cannot read those values itself.
+
+Usage::
+
+    python -m backend.run
+
+Environment:
+    NETWATCH_HOST  Bind address (default 0.0.0.0)
+    NETWATCH_PORT  Bind port (default 8000)
+    NETWATCH_SSL_CERTFILE / NETWATCH_SSL_KEYFILE  Enable HTTPS when both are set
+"""
+import os
+
+import uvicorn
+
+from backend.core.config import settings
+
+
+def main() -> None:
+    tls_kwargs = {}
+    if settings.SSL_CERTFILE and settings.SSL_KEYFILE:
+        tls_kwargs = {
+            "ssl_certfile": settings.SSL_CERTFILE,
+            "ssl_keyfile": settings.SSL_KEYFILE,
+        }
+
+    uvicorn.run(
+        "backend.main:app",
+        host=os.getenv("NETWATCH_HOST", "0.0.0.0"),
+        port=int(os.getenv("NETWATCH_PORT", "8000")),
+        # Single-worker is a hard requirement for the in-process state backend.
+        workers=1,
+        **tls_kwargs,
+    )
+
+
+if __name__ == "__main__":
+    main()

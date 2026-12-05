@@ -41,14 +41,14 @@ from backend.services.broadcaster import broadcaster
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("netwatch.main")
 
-# Paths that are publicly accessible without authentication
+# Paths that are unconditionally public. Health and docs are gated at runtime by
+# NETWATCH_PUBLIC_HEALTH and NETWATCH_ENABLE_DOCS respectively.
 _PUBLIC_PATHS = {
     "/",
-    "/api/health",
-    "/docs",
-    "/openapi.json",
     "/favicon.ico",
 }
+
+_DOCS_PREFIXES = ("/docs", "/redoc", "/openapi")
 
 # Paths that require operator (write) auth — protected by require_operator_auth at route level
 _OPERATION_WRITE_PREFIXES = (
@@ -63,9 +63,15 @@ _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 def _is_public_path(path: str) -> bool:
     if path in _PUBLIC_PATHS:
         return True
-    if path.startswith("/docs") or path.startswith("/openapi") or path.startswith("/redoc"):
+    if path == "/api/health" and settings.PUBLIC_HEALTH:
         return True
+    if path.startswith(_DOCS_PREFIXES):
+        return bool(settings.ENABLE_DOCS)
     return False
+
+
+def _is_docs_path(path: str) -> bool:
+    return path.startswith(_DOCS_PREFIXES)
 
 
 def _is_state_changing_path(path: str) -> bool:
@@ -214,6 +220,12 @@ async def auth_middleware(request: Request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
 
+    # API documentation is disabled unless explicitly enabled. Hide it entirely
+    # (404) rather than merely requiring auth, so a disabled deployment does not
+    # advertise its schema.
+    if _is_docs_path(path) and not settings.ENABLE_DOCS:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": "Not Found"})
+
     # Skip auth for public paths
     if _is_public_path(path):
         return await call_next(request)
@@ -283,6 +295,28 @@ app.include_router(analytics_router, prefix="/api", tags=["Historical Analytics"
 app.include_router(websocket_router, tags=["WebSocket Telemetry"])
 
 if __name__ == "__main__":
+    import os
+
     import uvicorn
-    # Single worker strictly enforced: workers=1
-    uvicorn.run("backend.main:app", host="127.0.0.1", port=8000, reload=True, workers=1)
+
+    # Single worker strictly enforced: workers=1. The in-process state backend
+    # (rate limits, tickets, sessions, lockouts) is not shared across workers.
+    # Optional TLS termination: set NETWATCH_SSL_CERTFILE and NETWATCH_SSL_KEYFILE.
+    tls_kwargs = {}
+    if settings.SSL_CERTFILE and settings.SSL_KEYFILE:
+        tls_kwargs = {
+            "ssl_certfile": settings.SSL_CERTFILE,
+            "ssl_keyfile": settings.SSL_KEYFILE,
+        }
+        logger.info("TLS enabled for the built-in Uvicorn launcher.")
+
+    is_dev = settings.ENVIRONMENT != "production"
+    uvicorn.run(
+        "backend.main:app",
+        host=os.getenv("NETWATCH_HOST", "127.0.0.1"),
+        port=int(os.getenv("NETWATCH_PORT", "8000")),
+        # Auto-reload is a development convenience only; never in production.
+        reload=is_dev,
+        workers=1,
+        **tls_kwargs,
+    )

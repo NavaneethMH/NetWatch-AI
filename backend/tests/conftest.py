@@ -34,7 +34,7 @@ collect_ignore = [
 import pytest  # noqa: E402
 
 from backend.core.config import settings  # noqa: E402
-import backend.core.security as security  # noqa: E402
+from backend.core.state import state as security_state  # noqa: E402
 
 # Keep the runtime settings object aligned with the env var, even if a test
 # module imported the app before this conftest was evaluated.
@@ -50,10 +50,8 @@ os.environ.pop("CORS_ORIGINS", None)
 
 
 @pytest.fixture(autouse=True)
-def _reset_rate_limit_store():
-    """Isolate the in-memory rate limiter and WS tickets between tests."""
-    security._RATE_LIMIT_STORE.clear()
-    security._WS_TICKETS.clear()
+def _reset_security_state():
+    """Isolate rate limits, tickets, sessions, and lockout between tests."""
+    security_state.reset()
     yield
-    security._RATE_LIMIT_STORE.clear()
-    security._WS_TICKETS.clear()
+    security_state.reset()

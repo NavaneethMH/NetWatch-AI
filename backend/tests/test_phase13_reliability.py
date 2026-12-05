@@ -3,9 +3,10 @@ Phase 13.2 & 13.3 Reliability Hardening Tests
 ==============================================
 
 13.2 -- Database Health Check Integration:
-  - /api/health reports database: "ok" and a numeric db_latency_ms when the DB is accessible.
-  - /api/health status is "degraded" (not 5xx) when the DB is unreachable.
+  - /api/health/detailed reports database: "ok" and a numeric db_latency_ms when the DB is accessible.
+  - detailed status is "degraded" (not 5xx) when the DB is unreachable.
   - environment and scan_cooldown_seconds are present in details.
+  - the public /api/health probe stays minimal and discloses no internals.
 
 13.3 -- Manual Scan Rate-Limiting:
   - First scan request succeeds (200 OK).
@@ -22,14 +23,15 @@ from backend.core.config import settings
 import backend.api.devices as devices_module
 
 client = TestClient(app)
+AUTH_HEADERS = {"X-NetWatch-Key": settings.API_KEY}
 
 
 # ---- Phase 13.2: DB Health Check ------------------------------------------------
 
 class TestDatabaseHealthCheck:
     def test_health_db_ok_status(self):
-        """When DB is accessible, /api/health should return status ok and db ok."""
-        res = client.get("/api/health")
+        """When DB is accessible, /api/health/detailed returns status ok and db ok."""
+        res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
         assert res.status_code == 200
         body = res.json()
         assert body["status"] == "ok"
@@ -37,7 +39,7 @@ class TestDatabaseHealthCheck:
 
     def test_health_db_latency_numeric(self):
         """db_latency_ms should be a non-negative float when DB responds."""
-        res = client.get("/api/health")
+        res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
         assert res.status_code == 200
         latency = res.json()["details"]["db_latency_ms"]
         assert isinstance(latency, (int, float))
@@ -45,21 +47,21 @@ class TestDatabaseHealthCheck:
 
     def test_health_environment_present(self):
         """details.environment must be present and non-empty."""
-        res = client.get("/api/health")
+        res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
         assert res.status_code == 200
         env = res.json()["details"]["environment"]
         assert env in ("development", "production", "test", "staging")
 
     def test_health_scan_cooldown_present(self):
         """details.scan_cooldown_seconds must reflect the configured cooldown."""
-        res = client.get("/api/health")
+        res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
         assert res.status_code == 200
         cooldown = res.json()["details"]["scan_cooldown_seconds"]
         assert isinstance(cooldown, int)
         assert cooldown > 0
 
     def test_health_degraded_when_db_fails(self):
-        """When the DB probe raises, /api/health returns 200 with status degraded (not 5xx)."""
+        """When the DB probe raises, detailed health returns 200 with status degraded."""
         import backend.api.health as health_module
         original_probe = health_module._probe_database
 
@@ -68,7 +70,7 @@ class TestDatabaseHealthCheck:
 
         health_module._probe_database = failing_probe
         try:
-            res = client.get("/api/health")
+            res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
             assert res.status_code == 200
             body = res.json()
             assert body["status"] == "degraded"
@@ -79,9 +81,23 @@ class TestDatabaseHealthCheck:
 
     def test_health_no_hardcoded_sqlite_ready(self):
         """The old hardcoded sqlite_ready string must no longer appear."""
-        res = client.get("/api/health")
+        res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
         assert res.status_code == 200
         assert res.json()["details"]["database"] != "sqlite_ready"
+
+    def test_public_health_is_minimal(self):
+        """The public liveness probe must not disclose database or env details."""
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        details = res.json()["details"]
+        assert "database" not in details
+        assert "db_latency_ms" not in details
+        assert "environment" not in details
+
+    def test_detailed_health_requires_auth(self):
+        """Detailed diagnostics are not reachable anonymously."""
+        res = client.get("/api/health/detailed")
+        assert res.status_code in (401, 403)
 
 
 # ---- Phase 13.3: Manual Scan Rate-Limiting ------------------------------------
@@ -208,7 +224,7 @@ class TestInformationDisclosure:
 
         health_module._probe_database = failing_probe
         try:
-            res = client.get("/api/health")
+            res = client.get("/api/health/detailed", headers=AUTH_HEADERS)
             assert res.status_code == 200
             data = res.json()
             assert data["status"] == "degraded"

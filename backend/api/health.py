@@ -1,8 +1,20 @@
-"""Health Check Router — includes live SQLite liveness probe (Phase 13.2)"""
-from fastapi import APIRouter
+"""Health Check Router.
+
+Two endpoints:
+
+* ``GET /api/health`` — minimal, unauthenticated liveness probe. It deliberately
+  exposes only coarse status so an anonymous caller cannot fingerprint the
+  deployment, database health, or operator configuration.
+* ``GET /api/health/detailed`` — authenticated diagnostics with database
+  latency, environment, and scan cooldown. Protected by the global auth
+  middleware plus an explicit dependency.
+"""
+from fastapi import APIRouter, Depends
 import time
 import logging
+
 from backend.core.config import settings
+from backend.core.security import require_auth
 from backend.schemas.health import HealthResponse
 
 router = APIRouter()
@@ -12,7 +24,7 @@ _START_TIME = time.time()
 
 
 def _probe_database() -> tuple[str, float | None]:
-    """Execute SELECT 1 against the SQLite engine; return (status, latency_ms).
+    """Execute SELECT 1 against the database engine; return (status, latency_ms).
 
     Returns:
         ("ok", latency_ms)        — DB responded within 5 s.
@@ -32,6 +44,18 @@ def _probe_database() -> tuple[str, float | None]:
 
 @router.get("/health", response_model=HealthResponse)
 def get_health():
+    """Minimal public liveness probe. No database or configuration details."""
+    return HealthResponse(
+        status="ok",
+        version=settings.VERSION,
+        telemetry_status="LIVE",
+        details={"uptime_seconds": round(time.time() - _START_TIME, 2)},
+    )
+
+
+@router.get("/health/detailed", response_model=HealthResponse)
+def get_detailed_health(_: bool = Depends(require_auth)):
+    """Authenticated diagnostics: database latency, environment, cooldown."""
     uptime_seconds = round(time.time() - _START_TIME, 2)
     db_status, db_latency_ms = _probe_database()
 
@@ -49,5 +73,5 @@ def get_health():
             "telemetry_engine": "operational",
             "environment": settings.ENVIRONMENT,
             "scan_cooldown_seconds": settings.DEVICE_SCAN_COOLDOWN_SECONDS,
-        }
+        },
     )

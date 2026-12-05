@@ -12,7 +12,12 @@ logger = logging.getLogger("netwatch.database.migrations")
 def run_migrations(db_path: Optional[str] = None) -> None:
     """Runs all pending schema migrations idempotently on the specified or configured SQLite database."""
     if db_path is None:
-        db_path = settings.SQLITE_URL.replace("sqlite:///", "")
+        if not settings.DATABASE_URL.startswith("sqlite"):
+            logger.info(
+                "Skipping SQLite-specific migrations: configured database backend is not SQLite."
+            )
+            return
+        db_path = settings.DATABASE_URL.replace("sqlite:///", "").replace("sqlite://", "")
 
     if not os.path.exists(db_path):
         logger.info(f"Database at {db_path} does not exist yet; skipping migration until initialized.")

@@ -13,11 +13,22 @@ try:
 except ImportError:  # python-dotenv is optional at runtime
     pass
 
+def _env_bool(name: str, default: bool) -> bool:
+    """Parse a permissive boolean environment variable."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class Settings:
     PROJECT_NAME: str = "NetWatch AI"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api"
-    SQLITE_URL: str = f"sqlite:///{BASE_DIR}/database/netwatch.db"
+    # Database URL. Defaults to the embedded SQLite database. Any SQLAlchemy URL
+    # is accepted, but the analytics/retention paths currently require SQLite.
+    DATABASE_URL: str = f"sqlite:///{BASE_DIR}/database/netwatch.db"
+    SQLITE_URL: str = DATABASE_URL  # backward-compatible alias
     
     # Telemetry sampling & persistence configuration
     SAMPLING_INTERVAL_SECONDS: float = 2.0  # Background tick rate
@@ -67,6 +78,24 @@ class Settings:
     # Security & Hardening configuration (Phase 13.1)
     ENVIRONMENT: str = "development"
     API_KEY: str = ""
+    API_KEY_PREVIOUS: list = []
+    # Optional TOTP secret (base32). When set, browser logins must also supply a
+    # valid one-time code. Header-key automation remains unaffected.
+    TOTP_SECRET: str = ""
+    # Failed-login lockout.
+    LOGIN_MAX_ATTEMPTS: int = 5
+    LOGIN_LOCKOUT_SECONDS: int = 900
+    LOGIN_GLOBAL_MAX_ATTEMPTS: int = 0  # 0 disables the global lockout
+    # Optional shared state backend for rate limiting, WS tickets, session
+    # revocation, and lockout across multiple processes/instances.
+    REDIS_URL: str = ""
+    # API docs (/docs, /redoc, /openapi.json). Off by default in production.
+    ENABLE_DOCS: bool = True
+    # Whether GET /api/health is reachable without authentication.
+    PUBLIC_HEALTH: bool = True
+    # Optional TLS termination for the built-in Uvicorn launcher.
+    SSL_CERTFILE: str = ""
+    SSL_KEYFILE: str = ""
     CORS_ORIGINS: list = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -105,6 +134,29 @@ class Settings:
 
         self.ENVIRONMENT = os.getenv("NETWATCH_ENV", "development").lower()
         self.API_KEY = os.getenv("NETWATCH_API_KEY", "")
+        self.API_KEY_PREVIOUS = [
+            key.strip()
+            for key in os.getenv("NETWATCH_API_KEY_PREVIOUS", "").split(",")
+            if key.strip()
+        ]
+        self.TOTP_SECRET = os.getenv("NETWATCH_TOTP_SECRET", "").strip()
+        self.LOGIN_MAX_ATTEMPTS = int(os.getenv("NETWATCH_LOGIN_MAX_ATTEMPTS", "5"))
+        self.LOGIN_LOCKOUT_SECONDS = int(os.getenv("NETWATCH_LOGIN_LOCKOUT_SECONDS", "900"))
+        self.LOGIN_GLOBAL_MAX_ATTEMPTS = int(os.getenv("NETWATCH_LOGIN_GLOBAL_MAX_ATTEMPTS", "0"))
+        self.REDIS_URL = os.getenv("NETWATCH_REDIS_URL", "").strip()
+        self.SSL_CERTFILE = os.getenv("NETWATCH_SSL_CERTFILE", "").strip()
+        self.SSL_KEYFILE = os.getenv("NETWATCH_SSL_KEYFILE", "").strip()
+
+        # API documentation defaults to on in development and off in production.
+        self.ENABLE_DOCS = _env_bool(
+            "NETWATCH_ENABLE_DOCS", self.ENVIRONMENT != "production"
+        )
+        self.PUBLIC_HEALTH = _env_bool("NETWATCH_PUBLIC_HEALTH", True)
+
+        self.DATABASE_URL = os.getenv("NETWATCH_DATABASE_URL", "").strip() or (
+            f"sqlite:///{BASE_DIR}/database/netwatch.db"
+        )
+        self.SQLITE_URL = self.DATABASE_URL
 
         cors_raw = os.getenv("NETWATCH_CORS_ORIGINS") or os.getenv("CORS_ORIGINS", "")
         if cors_raw.strip():
