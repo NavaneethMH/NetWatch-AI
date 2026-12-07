@@ -10,6 +10,8 @@ import type {
   MetricHistory
 } from '../types/telemetry';
 import { MetricBanner } from '../components/metrics/MetricBanner';
+import { LayoutDashboard } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
 import { ThroughputChart } from '../components/charts/ThroughputChart';
 import type { TimeRangeOption } from '../components/charts/ThroughputChart';
 import { NetworkTotalsGrid } from '../components/metrics/NetworkTotalsGrid';
@@ -82,6 +84,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   return (
     <div className="noc-page-container">
+      <PageHeader
+        icon={LayoutDashboard}
+        title="Overview"
+        subtitle="Live health of this host and its network, updated every second."
+      />
       <MetricBanner 
         system={system} 
         network={network} 

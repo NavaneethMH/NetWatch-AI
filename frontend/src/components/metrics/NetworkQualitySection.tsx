@@ -69,7 +69,7 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
       <div className="noc-card-header">
         <div className="noc-card-title">
           <Activity size={16} color="#f43f5e" />
-          <span>NETWORK QUALITY & REAL PROBES</span>
+          <span>Network quality & real probes</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           {getStatusBadge()}
@@ -78,22 +78,22 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '16px', marginTop: '8px' }}>
         <div>
-          <div className="noc-table-cell-sub">PROBE TARGET</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, color: 'var(--noc-text-primary, #f1f5f9)', marginTop: '4px' }}>
+          <div className="noc-table-cell-sub">Probe target</div>
+          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, color: 'var(--noc-text-primary, #f1f5f9)', marginTop: '4px' }}>
             {latency?.target || '—'}
           </div>
         </div>
 
         <div>
-          <div className="noc-table-cell-sub">REACHABILITY</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, marginTop: '4px', color: latency?.is_reachable ? 'var(--status-ok)' : 'var(--status-critical)' }}>
+          <div className="noc-table-cell-sub">Reachability</div>
+          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '4px', color: latency?.is_reachable ? 'var(--status-ok)' : 'var(--status-critical)' }}>
             {isOffline ? 'OFFLINE' : latency ? (latency.is_reachable ? 'REACHABLE' : 'UNREACHABLE') : '—'}
           </div>
         </div>
 
         <div>
-          <div className="noc-table-cell-sub">AVERAGE LATENCY</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, color: '#f43f5e', marginTop: '4px' }}>
+          <div className="noc-table-cell-sub">Average latency</div>
+          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, color: '#f43f5e', marginTop: '4px' }}>
             {isOffline || latency?.latency_avg_ms === null || latency?.latency_avg_ms === undefined 
               ? '—' 
               : `${latency.latency_avg_ms.toFixed(1)} ms`}
@@ -101,8 +101,8 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
         </div>
 
         <div>
-          <div className="noc-table-cell-sub">MIN / MAX LATENCY</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, color: 'var(--noc-text-primary, #f1f5f9)', marginTop: '4px' }}>
+          <div className="noc-table-cell-sub">Min / max latency</div>
+          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, color: 'var(--noc-text-primary, #f1f5f9)', marginTop: '4px' }}>
             {isOffline || latency?.latency_min_ms === null || latency?.latency_min_ms === undefined || latency?.latency_max_ms === null || latency?.latency_max_ms === undefined
               ? '—'
               : `${latency.latency_min_ms.toFixed(0)} ms / ${latency.latency_max_ms.toFixed(0)} ms`}
@@ -110,8 +110,8 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
         </div>
 
         <div>
-          <div className="noc-table-cell-sub">PACKET LOSS</div>
-          <div className="mono" style={{ fontSize: '15px', fontWeight: 600, marginTop: '4px', color: latency?.packet_loss_percent === 0 ? 'var(--status-ok)' : latency?.packet_loss_percent ? 'var(--status-critical)' : 'inherit' }}>
+          <div className="noc-table-cell-sub">Packet loss</div>
+          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '4px', color: latency?.packet_loss_percent === 0 ? 'var(--status-ok)' : latency?.packet_loss_percent ? 'var(--status-critical)' : 'inherit' }}>
             {isOffline || latency?.packet_loss_percent === null || latency?.packet_loss_percent === undefined
               ? '—'
               : `${latency.packet_loss_percent.toFixed(1)}%`}
@@ -119,7 +119,7 @@ export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
         </div>
 
         <div>
-          <div className="noc-table-cell-sub">LAST PROBE TIME</div>
+          <div className="noc-table-cell-sub">Last probe time</div>
           <div className="mono" style={{ fontSize: '14px', color: 'var(--noc-text-secondary, #94a3b8)', marginTop: '4px' }}>
             {probeTimeStr}
             {latency?.probe_age_seconds !== null && latency?.probe_age_seconds !== undefined && !isOffline && (

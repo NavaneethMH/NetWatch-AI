@@ -6,6 +6,8 @@ import { ThroughputChart } from '../components/charts/ThroughputChart';
 import type { TimeRangeOption } from '../components/charts/ThroughputChart';
 import { NetworkTotalsGrid } from '../components/metrics/NetworkTotalsGrid';
 import { NetworkQualitySection } from '../components/metrics/NetworkQualitySection';
+import { Network } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
 
 interface NetworkPageProps {
   liveChartPoints: ChartDataPoint[];
@@ -66,6 +68,11 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
   return (
     <div className="noc-page-container">
+      <PageHeader
+        icon={Network}
+        title="Network"
+        subtitle="Latency, packet loss and throughput for the active connection."
+      />
       <NetworkQualitySection
         latency={latency}
         isOffline={isOffline}

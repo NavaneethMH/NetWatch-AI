@@ -67,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       page: 'protocols',
       icon: <Activity size={15} />,
-      counter: protocolsLive ? 'LIVE' : 'PERM',
+      counter: protocolsLive ? 'Live' : protocolStatus === 'PERMISSION_REQUIRED' ? 'Admin' : undefined,
       counterLabel: protocolsLive ? 'capturing' : 'needs administrator rights',
       counterClass: protocolsLive ? 'text-live' : '',
     },
@@ -90,7 +90,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside id={id} className={`noc-sidebar${isOpen ? ' is-open' : ''}`}>
       <nav className="noc-nav-group" aria-label="Main">
-        <span className="noc-nav-label" aria-hidden="true">OPERATIONS</span>
+        <span className="noc-nav-label" aria-hidden="true">Operations</span>
 
         {entries.map(entry => {
           const active = activePage === entry.page;
@@ -109,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <>
                   <span
                     className={`noc-nav-counter mono ${entry.counterClass ?? ''}`}
-                    style={typeof entry.counter === 'string' ? { fontSize: '9px' } : undefined}
+                    style={typeof entry.counter === 'string' ? { fontSize: '12px' } : undefined}
                     aria-hidden="true"
                   >
                     {entry.counter}
@@ -123,7 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       <nav className="noc-nav-group" aria-label="Security">
-        <span className="noc-nav-label" aria-hidden="true">SECURITY</span>
+        <span className="noc-nav-label" aria-hidden="true">Security</span>
         <a
           href={pageHref('security')}
           className={`noc-nav-item${activePage === 'security' ? ' active' : ''}`}
@@ -136,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {signedIn !== null && (
             <>
               <span className={`noc-nav-status ${signedIn ? 'tone-ok' : 'tone-warning'}`} aria-hidden="true">
-                {signedIn ? 'SIGNED IN' : 'SIGNED OUT'}
+                {signedIn ? 'Signed in' : 'Signed out'}
               </span>
               <span className="sr-only">, {signedIn ? 'signed in' : 'signed out'}</span>
             </>

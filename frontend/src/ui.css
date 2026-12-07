@@ -33,7 +33,7 @@
   border-radius: 4px;
   background: var(--bg-elevated);
   color: var(--text-main);
-  font-size: 13px;
+  font-size: 14px;
   text-decoration: none;
   border: 1px solid var(--border-accent);
 }
@@ -86,8 +86,8 @@
   padding: 10px 20px 10px 17px;
   border-bottom: 1px solid var(--tone-border);
   border-left: 3px solid var(--tone);
-  background: linear-gradient(90deg, var(--tone-bg), transparent 70%), var(--bg-secondary);
-  font-size: 13px;
+  background: var(--bg-secondary);
+  font-size: 14px;
   color: var(--text-main);
   position: sticky;
   top: 52px;
@@ -135,7 +135,6 @@
   color: var(--tone);
   background: transparent;
   border: 1px solid var(--tone-border);
-  transition: background-color 0.15s ease;
 }
 
 .noc-conn-banner__action:hover {
@@ -177,13 +176,13 @@
 
 /* A short highlight when a value moves sharply, so a jump catches the eye. */
 .noc-value-jump {
-  animation: noc-value-jump 0.9s ease-out;
+  animation: noc-value-jump var(--dur-4) var(--ease-out);
   border-radius: 3px;
 }
 
 @keyframes noc-value-jump {
-  0%   { background-color: rgba(148, 163, 184, 0.28); }
-  100% { background-color: transparent; }
+  0%   { opacity: 0.5; }
+  100% { opacity: 1; }
 }
 
 .noc-spark {
@@ -231,7 +230,7 @@
 }
 
 .noc-field__hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-dim);
 }
 
@@ -243,7 +242,7 @@
 
 .noc-field__control input {
   width: 100%;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .noc-field__control input.has-toggle {
@@ -266,7 +265,7 @@
 }
 
 .noc-auth-lead {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
   line-height: 1.5;
 }
@@ -313,7 +312,6 @@
   color: #04110c;
   background: var(--status-ok);
   border: 1px solid var(--status-ok);
-  transition: filter 0.15s ease;
 }
 
 .noc-btn-primary:hover:not(:disabled) {
@@ -388,14 +386,14 @@
 
 /* ── Responsive layout ──────────────────────────────────────────────────── */
 
-@media (max-width: 1100px) {
+@media (max-width: 1279.98px) {
   .noc-badge-db,
   .noc-brand-subtitle {
     display: none;
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 767.98px) {
   .noc-header {
     padding: 0 12px;
     gap: 8px;
@@ -429,7 +427,7 @@
     width: min(280px, 82vw);
     overflow-y: auto;
     transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    transition: transform var(--dur-3) var(--ease-out);
     box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
   }
 
@@ -460,7 +458,7 @@
   }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 767.98px) {
   .noc-metric-banner {
     gap: 8px;
   }
@@ -522,7 +520,7 @@
   gap: 5px;
   padding: 3px 8px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   border: 1px solid var(--tone-border, var(--border-subtle));
   color: var(--tone, var(--text-muted));
@@ -536,7 +534,7 @@
 .noc-status-badge.badge-connecting { --tone: var(--status-info);     --tone-bg: var(--status-info-bg);     --tone-border: var(--status-info-border); }
 
 .noc-card .noc-table-cell-sub {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text-dim);
@@ -545,7 +543,7 @@
 /* ── Security page ──────────────────────────────────────────────────────── */
 
 .noc-sec-text {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
   color: var(--text-muted);
   max-width: 72ch;
@@ -568,14 +566,14 @@
 }
 
 .noc-sec-facts dt {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-dim);
   margin-bottom: 4px;
 }
 
 .noc-sec-facts dd {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-main);
 }
 
@@ -614,7 +612,7 @@
   gap: 6px 20px;
   padding: 10px 0;
   border-top: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .noc-sec-setting dd {
@@ -626,7 +624,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 767.98px) {
   .noc-sec-setting {
     grid-template-columns: 1fr;
   }
@@ -635,8 +633,8 @@
 /* Sidebar security entry: signed-in state shown as a quiet tone badge. */
 .noc-nav-status {
   margin-left: auto;
-  font-size: 9px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   padding: 1px 6px;
   border-radius: 3px;
   color: var(--tone);

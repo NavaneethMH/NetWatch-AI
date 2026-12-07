@@ -16,6 +16,8 @@ import { ProtocolsPage } from './pages/ProtocolsPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { checkSession } from './utils/auth';
 import type { SessionStatus } from './utils/auth';
+// Loaded after every page stylesheet so the shared design-system rules win.
+import './system.css';
 
 const NAV_ID = 'primary-navigation';
 
@@ -182,13 +184,13 @@ export const App: React.FC = () => {
 
           {activePage === 'history' && <HistoryPage />}
 
-          {activePage === 'alerts' && <AlertsPage alertsSummary={alertsSummary} />}
+          {activePage === 'alerts' && <AlertsPage alertsSummary={alertsSummary} onOpenAuth={openAuth} />}
 
-          {activePage === 'devices' && <DevicesPage deviceSummary={deviceSummary} />}
+          {activePage === 'devices' && <DevicesPage deviceSummary={deviceSummary} onOpenAuth={openAuth} />}
 
-          {activePage === 'connections' && <ConnectionsPage connectionSummary={connectionSummary} />}
+          {activePage === 'connections' && <ConnectionsPage connectionSummary={connectionSummary} onOpenAuth={openAuth} />}
 
-          {activePage === 'protocols' && <ProtocolsPage protocolSummary={protocolSummary} />}
+          {activePage === 'protocols' && <ProtocolsPage protocolSummary={protocolSummary} onOpenAuth={openAuth} />}
 
           {activePage === 'security' && (
             <SecurityPage

@@ -11,6 +11,8 @@ import type {
   NetworkHistoryItem, SystemHistoryItem,
 } from '../types/telemetry';
 import { formatBytes } from '../utils/formatters';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Tooltip as Tip } from '../components/ui/Tooltip';
 
 /** Parse a JSON response, rejecting errors (e.g. 401 when signed out) instead of
  *  treating the error body as data. */
@@ -21,6 +23,7 @@ const readJson = (r: Response) => {
 import {
   Database, Clock, TrendingUp, Activity, Wifi, Cpu,
   AlertTriangle, Network, RefreshCw, BarChart2, Table,
+  History,
 } from 'lucide-react';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -128,7 +131,7 @@ const CoveragePanel: React.FC<{ coverage: AnalyticsCoverage | null; loading: boo
   <div className="analytics-coverage-panel">
     <div className="analytics-section-header">
       <Database size={14} />
-      <span>DATA COVERAGE</span>
+      <span>Data coverage</span>
       {loading && <span className="analytics-spinner" />}
     </div>
     {coverage && (
@@ -266,6 +269,11 @@ export const HistoryPage: React.FC = () => {
 
   return (
     <div className="noc-page-container analytics-page">
+      <PageHeader
+        icon={History}
+        title="History"
+        subtitle="Stored telemetry for the selected range: charts, a summary report, and the raw audit trail."
+      />
 
       {/* ── Top toolbar ── */}
       <div className="analytics-toolbar">
@@ -275,6 +283,8 @@ export const HistoryPage: React.FC = () => {
               <button
                 key={t}
                 id={`analytics-tab-${t}`}
+                type="button"
+                aria-pressed={subPage === t}
                 onClick={() => setSubPage(t)}
                 className={`analytics-tab-btn ${subPage === t ? 'active' : ''}`}
               >
@@ -292,8 +302,9 @@ export const HistoryPage: React.FC = () => {
           {coverage && (
             <div className="analytics-cov-badges">
               {coverage.tables.slice(0, 3).map(t => (
-                <span key={t.table} className="analytics-cov-badge" title={t.table}>
-                  <Database size={9} />
+                <span key={t.table} className="analytics-cov-badge">
+                  <Database size={12} aria-hidden="true" />
+                  <span className="sr-only">{t.table}:</span>
                   {t.row_count.toLocaleString()}
                 </span>
               ))}
@@ -306,6 +317,8 @@ export const HistoryPage: React.FC = () => {
               <button
                 key={r.key}
                 id={`analytics-range-${r.key}`}
+                type="button"
+                aria-pressed={range === r.key}
                 onClick={() => setRange(r.key)}
                 className={`analytics-range-btn ${range === r.key ? 'active' : ''}`}
               >
@@ -315,6 +328,7 @@ export const HistoryPage: React.FC = () => {
           </div>
 
           {/* Refresh */}
+          <Tip label="Refresh analytics" alignEnd>
           <button
             id="analytics-refresh"
             className="noc-btn-secondary"
@@ -331,10 +345,11 @@ export const HistoryPage: React.FC = () => {
                   .then(readJson).then(setReport).catch(console.error).finally(() => setReportLoading(false));
               }
             }}
-            title="Refresh"
+            aria-label="Refresh analytics"
           >
-            <RefreshCw size={12} className={tsLoading || reportLoading ? 'spin' : ''} />
+            <RefreshCw size={12} aria-hidden="true" className={tsLoading || reportLoading ? 'spin' : ''} />
           </button>
+          </Tip>
         </div>
       </div>
 
@@ -371,13 +386,13 @@ export const HistoryPage: React.FC = () => {
                     </linearGradient>
                   </defs>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={40} />
-                  <YAxis tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}M`} width={38} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}M`} width={38} />
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: '↓ DL', key: 'download_mbps', unit: ' Mbps', color: C.dl },
                     { label: '↑ UL', key: 'upload_mbps', unit: ' Mbps', color: C.ul },
                   ]} />} />
-                  <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
                   <Area type="monotone" dataKey="download_mbps" name="Download" stroke={C.dl} fill="url(#dlGrad)" strokeWidth={1.5} dot={false} connectNulls />
                   <Area type="monotone" dataKey="upload_mbps" name="Upload" stroke={C.ul} fill="url(#ulGrad)" strokeWidth={1.5} dot={false} connectNulls />
                 </AreaChart>
@@ -393,13 +408,13 @@ export const HistoryPage: React.FC = () => {
               <ResponsiveContainer width="100%" height={200}>
                 <LineChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={40} />
-                  <YAxis tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} domain={[0, 100]} tickFormatter={v => `${v}%`} width={36} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} domain={[0, 100]} tickFormatter={v => `${v}%`} width={36} />
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: 'CPU', key: 'cpu_percent', unit: '%', color: C.cpu },
                     { label: 'RAM', key: 'memory_percent', unit: '%', color: C.mem },
                   ]} />} />
-                  <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
                   <ReferenceLine y={90} stroke={C.loss} strokeDasharray="3 3" />
                   <Line type="monotone" dataKey="cpu_percent" name="CPU %" stroke={C.cpu} strokeWidth={1.5} dot={false} connectNulls />
                   <Line type="monotone" dataKey="memory_percent" name="RAM %" stroke={C.mem} strokeWidth={1.5} dot={false} connectNulls />
@@ -416,15 +431,15 @@ export const HistoryPage: React.FC = () => {
               <ResponsiveContainer width="100%" height={200}>
                 <LineChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={40} />
-                  <YAxis yAxisId="ms" tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}ms`} width={42} />
-                  <YAxis yAxisId="loss" orientation="right" tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}%`} width={32} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <YAxis yAxisId="ms" tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}ms`} width={42} />
+                  <YAxis yAxisId="loss" orientation="right" tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}%`} width={32} />
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: 'Avg RTT', key: 'latency_avg_ms', unit: 'ms', color: C.lat },
                     { label: 'Max RTT', key: 'latency_max_ms', unit: 'ms', color: C.mem },
                     { label: 'Loss',    key: 'packet_loss_percent', unit: '%', color: C.loss },
                   ]} />} />
-                  <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
                   <Line yAxisId="ms" type="monotone" dataKey="latency_avg_ms" name="Avg RTT (ms)" stroke={C.lat} strokeWidth={1.5} dot={false} connectNulls />
                   <Line yAxisId="ms" type="monotone" dataKey="latency_max_ms" name="Max RTT (ms)" stroke={C.mem} strokeWidth={1} dot={false} strokeDasharray="3 3" connectNulls />
                   <Line yAxisId="loss" type="monotone" dataKey="packet_loss_percent" name="Loss %" stroke={C.loss} strokeWidth={1.5} dot={false} connectNulls />
@@ -447,8 +462,8 @@ export const HistoryPage: React.FC = () => {
                     </linearGradient>
                   </defs>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={40} />
-                  <YAxis tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}`} width={36} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}`} width={36} />
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: 'PPS', key: 'pps', unit: ' pps', color: C.pps },
                   ]} />} />
@@ -466,10 +481,10 @@ export const HistoryPage: React.FC = () => {
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }} barSize={8}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={60} />
-                  <YAxis tick={{ fill: C.axis, fontSize: 10 }} tickLine={false} axisLine={false} width={36} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={60} />
+                  <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} width={36} />
                   <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
                   <Bar dataKey="tcp_packets" name="TCP" stackId="a" fill={C.tcp} />
                   <Bar dataKey="udp_packets" name="UDP" stackId="a" fill={C.udp} />
                   <Bar dataKey="icmp_packets" name="ICMP" stackId="a" fill={C.icmp} />
@@ -507,7 +522,7 @@ export const HistoryPage: React.FC = () => {
               <div className="analytics-report-section">
                 <div className="analytics-section-header">
                   <Wifi size={13} />
-                  <span>NETWORK THROUGHPUT</span>
+                  <span>Network throughput</span>
                 </div>
                 <div className="analytics-kpi-row">
                   <StatKPI label="Download avg" value={`${fmt2(report.download_mbps?.avg)} Mbps`} sub={`max ${fmt2(report.download_mbps?.max)} Mbps`} color={C.dl} />
@@ -521,7 +536,7 @@ export const HistoryPage: React.FC = () => {
               <div className="analytics-report-section">
                 <div className="analytics-section-header">
                   <Cpu size={13} />
-                  <span>SYSTEM RESOURCES</span>
+                  <span>System resources</span>
                 </div>
                 <div className="analytics-kpi-row">
                   <StatKPI label="CPU avg" value={`${fmt2(report.cpu_percent?.avg)}%`} sub={`max ${fmt2(report.cpu_percent?.max)}%`} color={C.cpu} />
@@ -535,7 +550,7 @@ export const HistoryPage: React.FC = () => {
               <div className="analytics-report-section">
                 <div className="analytics-section-header">
                   <Activity size={13} />
-                  <span>LATENCY & REACHABILITY</span>
+                  <span>Latency & reachability</span>
                 </div>
                 <div className="analytics-kpi-row">
                   <StatKPI label="RTT avg" value={`${fmt2(report.latency_avg_ms?.avg)} ms`} sub={`min ${fmt2(report.latency_avg_ms?.min)} ms`} color={C.lat} />
@@ -549,7 +564,7 @@ export const HistoryPage: React.FC = () => {
               <div className="analytics-report-section">
                 <div className="analytics-section-header">
                   <Network size={13} />
-                  <span>PROTOCOL ANALYTICS</span>
+                  <span>Protocol analytics</span>
                 </div>
                 <div className="analytics-proto-report">
                   <div className="analytics-kpi-row" style={{ flex: 1 }}>
@@ -601,13 +616,13 @@ export const HistoryPage: React.FC = () => {
               <div className="analytics-report-section">
                 <div className="analytics-section-header">
                   <AlertTriangle size={13} />
-                  <span>ALERT ACTIVITY</span>
+                  <span>Alert activity</span>
                 </div>
                 <div className="analytics-kpi-row">
                   <StatKPI label="Total alerts" value={`${report.total_alerts}`} />
-                  <StatKPI label="Critical" value={`${report.critical_alerts}`} color={C.loss} />
-                  <StatKPI label="Warning" value={`${report.warning_alerts}`} color={C.mem} />
-                  <StatKPI label="Info" value={`${report.info_alerts}`} color="#60a5fa" />
+                  <StatKPI label="Critical" value={`${report.critical_alerts}`} color="var(--sev-critical)" />
+                  <StatKPI label="High" value={`${report.warning_alerts}`} color="var(--sev-high)" />
+                  <StatKPI label="Low" value={`${report.info_alerts}`} color="var(--sev-low)" />
                 </div>
               </div>
             </>
@@ -626,7 +641,7 @@ export const HistoryPage: React.FC = () => {
         <div className="noc-panel">
           <div className="noc-panel-header">
             <div className="noc-panel-title-group">
-              <h3 className="noc-panel-title">SQLITE TELEMETRY AUDIT TRAIL</h3>
+              <h3 className="noc-panel-title">SQLite telemetry audit trail</h3>
               <span className="noc-panel-subtitle">
                 Table: <span className="mono text-main">
                   {auditTab === 'network' ? 'network_metrics' : 'system_metrics'}
@@ -661,17 +676,17 @@ export const HistoryPage: React.FC = () => {
               <table className="noc-table">
                 <thead>
                   <tr>
-                    <th>ID</th><th>SAMPLE ID</th><th>UTC TIMESTAMP</th>
-                    <th>STATUS</th><th>↓ DL</th><th>↑ UL</th>
-                    <th>INTERVAL</th><th>BYTES RECV</th><th>BYTES SENT</th>
+                    <th>ID</th><th>Sample ID</th><th>UTC timestamp</th>
+                    <th>Status</th><th>↓ DL</th><th>↑ UL</th>
+                    <th>Interval</th><th>Bytes received</th><th>Bytes sent</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(auditRows as NetworkHistoryItem[]).map(row => (
                     <tr key={row.id}>
                       <td className="mono text-dim">{row.id}</td>
-                      <td className="mono color-cyan" style={{ fontSize: 11 }}>{row.sample_id.substring(0, 8)}…</td>
-                      <td className="mono text-muted" style={{ fontSize: 11 }}>{row.timestamp_utc}</td>
+                      <td className="mono color-cyan" style={{ fontSize: 12 }}>{row.sample_id.substring(0, 8)}…</td>
+                      <td className="mono text-muted" style={{ fontSize: 12 }}>{row.timestamp_utc}</td>
                       <td>{row.status === 'LIVE'
                         ? <span className="noc-tag-live">LIVE</span>
                         : <span className="noc-tag-warning">{row.status}</span>}
@@ -691,17 +706,17 @@ export const HistoryPage: React.FC = () => {
               <table className="noc-table">
                 <thead>
                   <tr>
-                    <th>ID</th><th>SAMPLE ID</th><th>UTC TIMESTAMP</th>
-                    <th>STATUS</th><th>CPU %</th><th>RAM %</th>
-                    <th>RAM USED</th><th>DISK %</th><th>UPTIME</th>
+                    <th>ID</th><th>Sample ID</th><th>UTC timestamp</th>
+                    <th>Status</th><th>CPU %</th><th>RAM %</th>
+                    <th>RAM used</th><th>DISK %</th><th>Uptime</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(auditRows as SystemHistoryItem[]).map(row => (
                     <tr key={row.id}>
                       <td className="mono text-dim">{row.id}</td>
-                      <td className="mono color-cyan" style={{ fontSize: 11 }}>{row.sample_id.substring(0, 8)}…</td>
-                      <td className="mono text-muted" style={{ fontSize: 11 }}>{row.timestamp_utc}</td>
+                      <td className="mono color-cyan" style={{ fontSize: 12 }}>{row.sample_id.substring(0, 8)}…</td>
+                      <td className="mono text-muted" style={{ fontSize: 12 }}>{row.timestamp_utc}</td>
                       <td><span className={row.collector_status === 'OK' ? 'noc-tag-live' : 'noc-tag-warning'}>{row.collector_status}</span></td>
                       <td className="mono text-main">{row.cpu_percent != null ? `${row.cpu_percent}%` : <span className="text-dim">NULL</span>}</td>
                       <td className="mono color-cyan">{row.memory_percent != null ? `${row.memory_percent}%` : <span className="text-dim">NULL</span>}</td>

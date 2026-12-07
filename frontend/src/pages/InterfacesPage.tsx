@@ -2,6 +2,8 @@ import React from 'react';
 import type { NetworkThroughput, SystemTelemetry } from '../types/telemetry';
 import { formatBytes } from '../utils/formatters';
 import { InterfacesTable } from '../components/tables/InterfacesTable';
+import { Layers } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
 
 interface InterfacesPageProps {
   system: SystemTelemetry | null;
@@ -11,6 +13,11 @@ interface InterfacesPageProps {
 export const InterfacesPage: React.FC<InterfacesPageProps> = ({ system, network }) => {
   return (
     <div className="noc-page-container">
+      <PageHeader
+        icon={Layers}
+        title="Interfaces"
+        subtitle="Every network adapter on this host, with its addresses and live traffic."
+      />
       <InterfacesTable 
         interfaces={system?.interfaces || []} 
         throughputList={network?.interfaces || []} 
@@ -28,12 +35,12 @@ export const InterfacesPage: React.FC<InterfacesPageProps> = ({ system, network 
                 <div className="noc-panel-title-group">
                   <h4 className="noc-panel-title">{iface.name}</h4>
                   <span className="noc-panel-subtitle">
-                    {ipv4 !== '—' ? `${ipv4} · ` : ''}{mac !== '—' ? mac : iface.is_up ? 'ONLINE / CONNECTED' : 'DISCONNECTED'}
+                    {ipv4 !== '—' ? `${ipv4} · ` : ''}{mac !== '—' ? mac : iface.is_up ? 'Connected' : 'Disconnected'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   {sysIface?.speed_mbps && sysIface.speed_mbps > 0 && (
-                    <span className="mono text-muted" style={{ fontSize: '11px' }}>
+                    <span className="mono text-muted" style={{ fontSize: '12px' }}>
                       {sysIface.speed_mbps} Mbps
                     </span>
                   )}
@@ -45,22 +52,22 @@ export const InterfacesPage: React.FC<InterfacesPageProps> = ({ system, network 
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '12px' }}>
                 <div className="noc-metric-tile">
-                  <span className="noc-tile-label">CURRENT DOWNLOAD</span>
+                  <span className="noc-tile-label">Current download</span>
                   <span className="mono color-dl" style={{ fontSize: '18px', fontWeight: 600 }}>
                     {iface.download_mbps !== null && iface.download_mbps !== undefined ? `${iface.download_mbps.toFixed(3)} Mbps` : '—'}
                   </span>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginTop: '4px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '4px' }}>
                     <span className="mono text-dim">Recv: {formatBytes(iface.bytes_recv)}</span>
                     <span className="mono text-dim">{iface.packets_recv?.toLocaleString() ?? 0} pkts</span>
                   </div>
                 </div>
 
                 <div className="noc-metric-tile">
-                  <span className="noc-tile-label">CURRENT UPLOAD</span>
+                  <span className="noc-tile-label">Current upload</span>
                   <span className="mono color-ul" style={{ fontSize: '18px', fontWeight: 600 }}>
                     {iface.upload_mbps !== null && iface.upload_mbps !== undefined ? `${iface.upload_mbps.toFixed(3)} Mbps` : '—'}
                   </span>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginTop: '4px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '4px' }}>
                     <span className="mono text-dim">Sent: {formatBytes(iface.bytes_sent)}</span>
                     <span className="mono text-dim">{iface.packets_sent?.toLocaleString() ?? 0} pkts</span>
                   </div>
