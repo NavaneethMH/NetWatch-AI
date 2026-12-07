@@ -1,0 +1,482 @@
+/*
+ * Design-system layer, loaded last (after page stylesheets) so these shared
+ * rules win. Tokens and rules follow .ux-profile.md: Linear density,
+ * WCAG 2.1 AA, one severity scale, motion on transform/opacity only.
+ */
+
+:root {
+  /* Type scale: meta / secondary / body. Nothing below 12px. */
+  --fs-meta: 12px;
+  --fs-secondary: 14px;
+  --fs-body: 16px;
+
+  /* Motion tokens. */
+  --dur-1: 100ms;
+  --dur-2: 150ms;
+  --dur-3: 200ms;
+  --dur-4: 300ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Viewport tokens. */
+  --vp-narrow: 375px;
+  --vp-medium: 768px;
+  --vp-wide: 1280px;
+
+  /* Severity scale (Critical / High / Medium / Low). */
+  --sev-critical: var(--status-critical);
+  --sev-critical-bg: var(--status-critical-bg);
+  --sev-critical-border: var(--status-critical-border);
+  --sev-high: #f97316;
+  --sev-high-bg: rgba(249, 115, 22, 0.12);
+  --sev-high-border: rgba(249, 115, 22, 0.32);
+  --sev-medium: var(--status-warning);
+  --sev-medium-bg: var(--status-warning-bg);
+  --sev-medium-border: var(--status-warning-border);
+  --sev-low: var(--status-info);
+  --sev-low-bg: var(--status-info-bg);
+  --sev-low-border: var(--status-info-border);
+}
+
+/* ── Tables: primary content at the secondary size, headers at meta ─────── */
+
+:where(.connections-table, .devices-table, .noc-table, .noc-data-table) td {
+  font-size: var(--fs-secondary);
+  line-height: 1.5;
+}
+
+:where(.connections-table, .devices-table, .noc-table, .noc-data-table) th {
+  font-size: var(--fs-meta);
+}
+
+/* ── Severity badge: colour is always paired with an icon and a label ───── */
+
+.sev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--sev-border);
+  background: var(--sev-bg);
+  color: var(--sev);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.sev-critical { --sev: var(--sev-critical); --sev-bg: var(--sev-critical-bg); --sev-border: var(--sev-critical-border); }
+.sev-high     { --sev: var(--sev-high);     --sev-bg: var(--sev-high-bg);     --sev-border: var(--sev-high-border); }
+.sev-medium   { --sev: var(--sev-medium);   --sev-bg: var(--sev-medium-bg);   --sev-border: var(--sev-medium-border); }
+.sev-low      { --sev: var(--sev-low);      --sev-bg: var(--sev-low-bg);      --sev-border: var(--sev-low-border); }
+
+/* A thin severity rail on the leading edge of an alert row or card. */
+.sev-rail {
+  box-shadow: inset 3px 0 0 var(--sev);
+}
+
+/* ── Tooltip for icon-only buttons (shown on hover and keyboard focus) ──── */
+
+.tip {
+  position: relative;
+  display: inline-flex;
+}
+
+.tip__bubble {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: 400;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-accent);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -2px);
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
+}
+
+.tip--end .tip__bubble {
+  left: auto;
+  right: 0;
+  transform: translateY(-2px);
+}
+
+.tip:hover > .tip__bubble,
+.tip:focus-within > .tip__bubble {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.tip--end:hover > .tip__bubble,
+.tip--end:focus-within > .tip__bubble {
+  transform: translateY(0);
+}
+
+@media (hover: none) {
+  .tip:hover > .tip__bubble { opacity: 0; }
+}
+
+/* ── Visible field labels for toolbars ──────────────────────────────────── */
+
+.noc-toolbar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.noc-toolbar-field > label {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* ── Inline error with recovery ─────────────────────────────────────────── */
+
+.noc-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--fs-secondary);
+}
+
+.noc-state__title {
+  margin: 0;
+  color: var(--text-main);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.noc-state__body {
+  margin: 0;
+  max-width: 60ch;
+  line-height: 1.5;
+}
+
+.noc-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ── Narrow: touch-size hit targets, wrapping toolbars ──────────────────── */
+
+@media (max-width: 767.98px) {
+  :where(button, select, [role='tab'], input:not([type='checkbox']):not([type='radio'])) {
+    min-height: 44px;
+  }
+
+  :where(.noc-sidebar a, .noc-nav-drawer a) {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+
+  :where(.noc-icon-btn, .noc-modal-close, .noc-field__toggle, .search-clear) {
+    min-width: 44px;
+  }
+}
+
+/* ── Page header (shared by every page) ─────────────────────────────────── */
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 0;
+}
+
+.page-header__left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-main);
+}
+
+.page-subtitle {
+  margin: 2px 0 0;
+  max-width: 75ch;
+  font-size: var(--fs-secondary);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.page-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Segmented filter (toggle buttons with aria-pressed) ────────────────── */
+
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.seg__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg__btn:hover {
+  color: var(--text-main);
+  border-color: var(--border-accent);
+}
+
+.seg__btn[aria-pressed='true'] {
+  color: var(--text-main);
+  background: var(--bg-elevated);
+  border-color: var(--accent-cyan);
+}
+
+.noc-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
+  padding: 12px 16px;
+}
+
+.noc-filter-bar__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.noc-filter-bar__label {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* ── Slide-over panel ───────────────────────────────────────────────────── */
+
+.slide-over-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  background: rgba(5, 8, 12, 0.6);
+  animation: slide-over-fade var(--dur-3) var(--ease-out);
+}
+
+.slide-over {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100vw);
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-accent);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+  animation: slide-over-in var(--dur-3) var(--ease-out);
+}
+
+.slide-over__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.slide-over__title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.slide-over__title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.slide-over__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.slide-over__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@keyframes slide-over-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to   { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes slide-over-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.detail-list {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) 1fr;
+  gap: 8px 16px;
+  margin: 16px 0 0;
+  font-size: var(--fs-secondary);
+}
+
+.detail-list dt {
+  color: var(--text-muted);
+}
+
+.detail-list dd {
+  margin: 0;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.tip__kbd {
+  margin-left: 8px;
+  padding: 0 4px;
+  border: 1px solid var(--border-accent);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+}
+
+.noc-btn-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+/* ── Search field with a leading icon ───────────────────────────────────── */
+
+.noc-input-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 320px;
+}
+
+.noc-input-icon > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.noc-input-icon > input {
+  width: 100%;
+  padding-left: 32px;
+}
+
+/* ── Rows that open a detail panel: resting affordance + keyboard focus ─── */
+
+.noc-row-clickable {
+  cursor: pointer;
+}
+
+.noc-row-clickable:hover > td {
+  background: var(--bg-card-hover);
+}
+
+.noc-row-clickable:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
+}
+
+/* ── Page footer note ───────────────────────────────────────────────────── */
+
+.conn-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 4px;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+
+.conn-footer__note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.conn-footer__note > svg {
+  color: var(--status-live);
+}
+
+/* ── Minimum pointer target on wide screens (WCAG 2.5.8: 24px) ──────────── */
+
+@media (min-width: 768px) {
+  :where(.noc-btn-primary, .noc-btn-secondary, .analytics-range-btn, .noc-pill-btn, .seg__btn) {
+    min-height: 28px;
+  }
+}
+
+/* Narrow: icon buttons grow to a 44px touch target (declared last so it
+   beats the fixed 28px size above). */
+@media (max-width: 767.98px) {
+  .noc-btn-icon,
+  #analytics-refresh {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+  }
+
+  .analytics-range-btn,
+  .noc-pill-btn,
+  .seg__btn {
+    min-width: 44px;
+    justify-content: center;
+  }
+}

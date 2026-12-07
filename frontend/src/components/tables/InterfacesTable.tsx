@@ -20,10 +20,10 @@ export const InterfacesTable: React.FC<InterfacesTableProps> = ({
     <div className="noc-panel">
       <div className="noc-panel-header">
         <div className="noc-panel-title-group">
-          <h3 className="noc-panel-title">HOST NETWORK ADAPTERS</h3>
+          <h3 className="noc-panel-title">Host network adapters</h3>
           <span className="noc-panel-subtitle">Hardware interfaces and active IPv4/MAC bindings</span>
         </div>
-        <span className="mono text-dim" style={{ fontSize: '11px' }}>
+        <span className="mono text-dim" style={{ fontSize: '12px' }}>
           {interfaces.length} detected
         </span>
       </div>
@@ -38,11 +38,11 @@ export const InterfacesTable: React.FC<InterfacesTableProps> = ({
           <table className="noc-table">
             <thead>
               <tr>
-                <th style={{ width: '85px' }}>STATUS</th>
-                <th>INTERFACE</th>
-                <th>IPV4 ADDRESS</th>
-                <th>MAC ADDRESS</th>
-                <th>SPEED</th>
+                <th style={{ width: '85px' }}>Status</th>
+                <th>Interface</th>
+                <th>IPv4 address</th>
+                <th>MAC address</th>
+                <th>Speed</th>
                 <th>MTU</th>
                 <th>↓ THROUGHPUT</th>
                 <th>↑ THROUGHPUT</th>
@@ -74,7 +74,7 @@ export const InterfacesTable: React.FC<InterfacesTableProps> = ({
                     <td className="mono color-cyan">
                       {ipv4}
                     </td>
-                    <td className="mono text-muted" style={{ fontSize: '11px' }}>
+                    <td className="mono text-muted" style={{ fontSize: '12px' }}>
                       {mac}
                     </td>
                     <td className="mono text-muted">

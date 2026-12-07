@@ -1,393 +1,408 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Bell, 
-  AlertTriangle, 
-  AlertOctagon, 
-  Info, 
-  CheckCircle2, 
-  Eye, 
-  Check, 
-  RefreshCw,
-  X,
-  Filter
-} from 'lucide-react';
+import { Bell, CheckCircle2, Eye, Check, KeyRound, RefreshCw, SearchX, AlertCircle } from 'lucide-react';
 import type { AlertItemData, AlertSummaryData } from '../types/telemetry';
 import { getAuthHeaders } from '../utils/auth';
 import { apiUrl } from '../utils/api';
+import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
+import type { LoadError } from '../utils/loadError';
+import { SEVERITY_BACKEND, SEVERITY_LABEL, toSeverity } from '../utils/severity';
+import type { SeverityLevel } from '../utils/severity';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SeverityBadge } from '../components/ui/SeverityBadge';
+import { SlideOver } from '../components/ui/SlideOver';
+import { StateMessage } from '../components/ui/StateMessage';
+import { Tooltip } from '../components/ui/Tooltip';
 
 interface AlertsPageProps {
   alertsSummary: AlertSummaryData | null;
+  onOpenAuth: () => void;
 }
 
-export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary }) => {
+type StatusFilter = 'ALL' | 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+type SeverityFilter = 'ALL' | SeverityLevel;
+
+const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
+  { value: 'ALL', label: 'All' },
+  { value: 'OPEN', label: 'Open' },
+  { value: 'ACKNOWLEDGED', label: 'Acknowledged' },
+  { value: 'RESOLVED', label: 'Resolved' },
+];
+
+/** Medium is left out: the backend never emits it, so the filter would always be empty. */
+const SEVERITY_OPTIONS: { value: SeverityFilter; label: string }[] = [
+  { value: 'ALL', label: 'All' },
+  { value: 'critical', label: SEVERITY_LABEL.critical },
+  { value: 'high', label: SEVERITY_LABEL.high },
+  { value: 'low', label: SEVERITY_LABEL.low },
+];
+
+const STATUS_LABEL: Record<string, string> = {
+  OPEN: 'Open',
+  ACKNOWLEDGED: 'Acknowledged',
+  RESOLVED: 'Resolved',
+};
+
+const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
+  const key = status.toUpperCase();
+  const cls = key === 'OPEN' ? 'noc-badge-open' : key === 'ACKNOWLEDGED' ? 'noc-badge-ack' : 'noc-badge-resolved';
+  return <span className={`noc-badge ${cls}`}>{STATUS_LABEL[key] ?? status}</span>;
+};
+
+const time = (epochSeconds: number) =>
+  new Date(epochSeconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+const fmtValue = (v: number | null, digits = 1) => (v === null ? '—' : v.toFixed(digits));
+
+export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAuth }) => {
   const [alerts, setAlerts] = useState<AlertItemData[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const [severityFilter, setSeverityFilter] = useState<string>('ALL');
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<LoadError | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('ALL');
   const [selectedAlert, setSelectedAlert] = useState<AlertItemData | null>(null);
   const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
+  const [ackError, setAckError] = useState<string | null>(null);
 
   const fetchAlerts = useCallback(async () => {
     setIsLoading(true);
     try {
       let url = apiUrl('/api/alerts?limit=150');
       if (statusFilter !== 'ALL') url += `&status=${statusFilter}`;
-      if (severityFilter !== 'ALL') url += `&severity=${severityFilter}`;
-      
-      const headers = getAuthHeaders();
-      const res = await fetch(url, { headers, credentials: 'include' });
-      if (res.ok) {
-        const data = await res.json();
-        setAlerts(data.items || []);
-      }
+      const backendSeverity = severityFilter === 'ALL' ? null : SEVERITY_BACKEND[severityFilter];
+      if (backendSeverity) url += `&severity=${backendSeverity}`;
+
+      const res = await fetch(url, { headers: getAuthHeaders(), credentials: 'include' });
+      const data = await readJsonOrThrow<{ items?: AlertItemData[] }>(res);
+      setAlerts(data.items || []);
+      setLoadError(null);
     } catch (e) {
-      console.error('Failed to fetch alerts:', e);
+      setLoadError(describeLoadError(e, 'alerts'));
     } finally {
       setIsLoading(false);
+      setHasLoaded(true);
     }
   }, [statusFilter, severityFilter]);
 
   useEffect(() => {
+    // Fetching on mount and on a 5 s timer synchronises with the backend.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAlerts();
     const interval = setInterval(fetchAlerts, 5000);
     return () => clearInterval(interval);
   }, [fetchAlerts]);
 
-  const handleAcknowledge = async (alertId: number) => {
-    setAcknowledgingId(alertId);
+  const handleAcknowledge = async (alert: AlertItemData) => {
+    setAcknowledgingId(alert.id);
+    setAckError(null);
     try {
-      const res = await fetch(apiUrl(`/api/alerts/${alertId}/acknowledge`), {
+      const res = await fetch(apiUrl(`/api/alerts/${alert.id}/acknowledge`), {
         method: 'POST',
         headers: getAuthHeaders(),
         credentials: 'include',
       });
-      if (res.ok) {
-        const data = await res.json();
-        setAlerts(prev => prev.map(a => a.id === alertId ? data.alert : a));
-        if (selectedAlert && selectedAlert.id === alertId) {
-          setSelectedAlert(data.alert);
-        }
-      }
+      const data = await readJsonOrThrow<{ alert: AlertItemData }>(res);
+      setAlerts(prev => prev.map(a => (a.id === alert.id ? data.alert : a)));
+      setSelectedAlert(prev => (prev && prev.id === alert.id ? data.alert : prev));
     } catch (e) {
-      console.error('Failed to acknowledge alert:', e);
+      const err = describeLoadError(e, 'alerts');
+      setAckError(
+        err.needsSignIn
+          ? `"${alert.type}" wasn't acknowledged because your session has ended. Sign in, then acknowledge it again.`
+          : `"${alert.type}" wasn't acknowledged. ${err.body}`
+      );
     } finally {
       setAcknowledgingId(null);
     }
   };
 
-  const getSeverityBadge = (sev: string) => {
-    switch (sev.toUpperCase()) {
-      case 'CRITICAL':
-        return (
-          <span className="noc-badge noc-badge-critical">
-            <AlertOctagon size={12} />
-            <span>CRITICAL</span>
-          </span>
-        );
-      case 'WARNING':
-        return (
-          <span className="noc-badge noc-badge-warning">
-            <AlertTriangle size={12} />
-            <span>WARNING</span>
-          </span>
-        );
-      default:
-        return (
-          <span className="noc-badge noc-badge-info">
-            <Info size={12} />
-            <span>INFO</span>
-          </span>
-        );
-    }
+  const filtersActive = statusFilter !== 'ALL' || severityFilter !== 'ALL';
+  const clearFilters = () => {
+    setStatusFilter('ALL');
+    setSeverityFilter('ALL');
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status.toUpperCase()) {
-      case 'OPEN':
-        return <span className="noc-badge noc-badge-open">OPEN</span>;
-      case 'ACKNOWLEDGED':
-        return <span className="noc-badge noc-badge-ack">ACKNOWLEDGED</span>;
-      case 'RESOLVED':
-        return <span className="noc-badge noc-badge-resolved">RESOLVED</span>;
-      default:
-        return <span className="noc-badge">{status}</span>;
+  const signInButton = (
+    <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
+      <KeyRound size={14} aria-hidden="true" /> Sign in
+    </button>
+  );
+
+  const renderBody = () => {
+    if (!hasLoaded) {
+      return (
+        <div className="noc-state" aria-busy="true">
+          <span className="noc-skeleton" style={{ width: '60%' }} />
+          <span className="noc-skeleton" style={{ width: '80%' }} />
+          <span className="noc-skeleton" style={{ width: '70%' }} />
+          <span className="sr-only">Loading alerts…</span>
+        </div>
+      );
     }
+    if (loadError) {
+      return (
+        <StateMessage
+          icon={loadError.needsSignIn ? KeyRound : AlertCircle}
+          tone={loadError.needsSignIn ? 'info' : 'critical'}
+          title={loadError.title}
+          body={loadError.body}
+          details={loadError.needsSignIn ? undefined : loadError.details}
+          actions={
+            loadError.needsSignIn ? signInButton : (
+              <button type="button" className="noc-btn-secondary" onClick={fetchAlerts}>
+                <RefreshCw size={14} aria-hidden="true" /> Try again
+              </button>
+            )
+          }
+        />
+      );
+    }
+    if (alerts.length === 0 && filtersActive) {
+      return (
+        <StateMessage
+          icon={SearchX}
+          title="No alerts match these filters"
+          body="Other alerts may exist under a different status or severity."
+          actions={
+            <button type="button" className="noc-btn-secondary" onClick={clearFilters}>
+              Clear all filters
+            </button>
+          }
+        />
+      );
+    }
+    if (alerts.length === 0) {
+      return (
+        <StateMessage
+          icon={CheckCircle2}
+          tone="ok"
+          title="No alerts"
+          body="Every monitored condition is within its threshold. Alerts appear here as soon as a rule fires."
+        />
+      );
+    }
+    return (
+      <div className="noc-table-scroll">
+        <table className="noc-data-table">
+          <thead>
+            <tr>
+              <th style={{ width: '112px' }}>Severity</th>
+              <th>Alert</th>
+              <th style={{ width: '112px' }}>Source</th>
+              <th style={{ width: '136px' }}>Observed / limit</th>
+              <th style={{ width: '112px' }}>Opened</th>
+              <th style={{ width: '128px' }}>Last seen</th>
+              <th style={{ width: '120px' }}>Status</th>
+              <th style={{ width: '176px', textAlign: 'right' }}>
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {alerts.map(a => {
+              const level = toSeverity(a.severity);
+              return (
+                <tr key={a.id} className={`noc-alert-row ${a.status.toLowerCase()} sev-${level} sev-rail`}>
+                  <td><SeverityBadge severity={level} /></td>
+                  <td>
+                    <div className="noc-alert-title mono">{a.type}</div>
+                    <div className="noc-alert-msg">{a.message}</div>
+                  </td>
+                  <td><span className="mono">{a.source}</span></td>
+                  <td>
+                    <div className="noc-metric-val mono">
+                      {fmtValue(a.observed_value)}
+                      {a.threshold_value !== null && <span className="noc-thresh-val"> / {fmtValue(a.threshold_value)}</span>}
+                    </div>
+                    <div className="noc-metric-name mono">{a.metric_name}</div>
+                  </td>
+                  <td><span className="mono text-secondary">{time(a.opened_at)}</span></td>
+                  <td>
+                    <span className="mono text-secondary">{time(a.last_seen_at)}</span>
+                    {a.occurrence_count > 1 && (
+                      <span className="noc-count-badge mono" aria-label={`seen ${a.occurrence_count} times`}>
+                        ×{a.occurrence_count}
+                      </span>
+                    )}
+                  </td>
+                  <td><StatusBadge status={a.status} /></td>
+                  <td style={{ textAlign: 'right' }}>
+                    <div className="noc-actions-cell">
+                      {a.status === 'OPEN' && (
+                        <button
+                          type="button"
+                          onClick={() => handleAcknowledge(a)}
+                          disabled={acknowledgingId === a.id}
+                          className="noc-btn-ack"
+                        >
+                          <Check size={14} aria-hidden="true" />
+                          <span>{acknowledgingId === a.id ? 'Acknowledging…' : 'Acknowledge'}</span>
+                        </button>
+                      )}
+                      <Tooltip label="Inspect alert" alignEnd>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAlert(a)}
+                          className="noc-btn-icon"
+                          aria-label={`Inspect alert ${a.type}`}
+                        >
+                          <Eye size={14} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
   };
+
+  const summary = alertsSummary;
 
   return (
     <div className="noc-page-container">
-      {/* 1. Header & Summary Chips */}
-      <div className="noc-section-header">
-        <div>
-          <h2 className="noc-section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Bell size={16} className="text-accent" />
-            <span>ALERT MANAGEMENT</span>
-          </h2>
-          <p className="noc-section-subtitle">
-            Deterministic rule-based anomaly notifications with consecutive-sample dampening.
-          </p>
-        </div>
-        <button
-          onClick={fetchAlerts}
-          className="noc-btn-secondary"
-          title="Refresh Alerts"
-          disabled={isLoading}
-        >
-          <RefreshCw size={13} className={isLoading ? 'noc-spin' : ''} />
-          <span>Refresh</span>
-        </button>
-      </div>
+      <PageHeader
+        icon={Bell}
+        title="Alerts"
+        subtitle="Threshold rules on live telemetry. A rule fires only after consecutive bad samples, so brief spikes don't page you."
+        actions={
+          <button type="button" onClick={fetchAlerts} className="noc-btn-secondary" disabled={isLoading && !hasLoaded}>
+            <RefreshCw size={14} className={isLoading ? 'noc-spin' : ''} aria-hidden="true" />
+            <span>{isLoading && hasLoaded ? 'Refreshing…' : 'Refresh alerts'}</span>
+          </button>
+        }
+      />
 
-      {/* Summary Cards */}
-      <div className="noc-summary-grid">
+      <section className="noc-summary-grid" aria-label="Active alerts by severity">
         <div className="noc-card noc-summary-card">
-          <span className="noc-summary-label">ACTIVE ALERTS</span>
-          <span className="noc-summary-value mono">{alertsSummary?.total_active ?? 0}</span>
-          <span className="noc-summary-sub mono">Open: {alertsSummary?.open_count ?? 0}</span>
-        </div>
-        <div className="noc-card noc-summary-card">
-          <span className="noc-summary-label">CRITICAL</span>
-          <span className={`noc-summary-value mono ${alertsSummary?.critical_count ? 'text-critical' : ''}`}>
-            {alertsSummary?.critical_count ?? 0}
+          <span className="noc-summary-label">Active</span>
+          <span className="noc-summary-value mono">{summary ? summary.total_active : '—'}</span>
+          <span className="noc-summary-sub">
+            {summary ? `${summary.open_count} open, ${summary.acknowledged_count} acknowledged` : 'Waiting for live data'}
           </span>
-          <span className="noc-summary-sub">Immediate attention required</span>
         </div>
-        <div className="noc-card noc-summary-card">
-          <span className="noc-summary-label">WARNING</span>
-          <span className={`noc-summary-value mono ${alertsSummary?.warning_count ? 'text-warning' : ''}`}>
-            {alertsSummary?.warning_count ?? 0}
-          </span>
-          <span className="noc-summary-sub">Threshold violations</span>
-        </div>
-        <div className="noc-card noc-summary-card">
-          <span className="noc-summary-label">ACKNOWLEDGED</span>
-          <span className="noc-summary-value mono text-secondary">
-            {alertsSummary?.acknowledged_count ?? 0}
-          </span>
-          <span className="noc-summary-sub">Under investigation</span>
-        </div>
-      </div>
-
-      {/* Filter Toolbar */}
-      <div className="noc-card noc-filter-toolbar">
-        <div className="noc-filter-group">
-          <span className="noc-filter-label"><Filter size={12} /> Status:</span>
-          {['ALL', 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'].map(st => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`noc-tab-btn ${statusFilter === st ? 'active' : ''}`}
-            >
-              {st}
-            </button>
-          ))}
-        </div>
-
-        <div className="noc-filter-group">
-          <span className="noc-filter-label">Severity:</span>
-          {['ALL', 'CRITICAL', 'WARNING', 'INFO'].map(sev => (
-            <button
-              key={sev}
-              onClick={() => setSeverityFilter(sev)}
-              className={`noc-tab-btn ${severityFilter === sev ? 'active' : ''}`}
-            >
-              {sev}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 2. Alerts Table or Empty State */}
-      <div className="noc-card noc-table-card">
-        {isLoading && alerts.length === 0 ? (
-          <div className="noc-empty-state">
-            <RefreshCw size={24} className="noc-spin text-secondary" />
-            <p className="noc-empty-title">Loading telemetry alerts...</p>
+        {(
+          [
+            ['critical', summary?.critical_count, 'Act now'],
+            ['high', summary?.warning_count, 'Threshold breached'],
+            ['low', summary?.info_count, 'For awareness'],
+          ] as const
+        ).map(([level, count, hint]) => (
+          <div key={level} className={`noc-card noc-summary-card sev-${level}${count ? ' sev-rail' : ''}`}>
+            <span className="noc-summary-label">{SEVERITY_LABEL[level]}</span>
+            <span className="noc-summary-value mono" style={count ? { color: 'var(--sev)' } : undefined}>
+              {count ?? '—'}
+            </span>
+            <span className="noc-summary-sub">{hint}</span>
           </div>
-        ) : alerts.length === 0 ? (
-          <div className="noc-empty-state">
-            <CheckCircle2 size={32} className="text-healthy" />
-            <p className="noc-empty-title">No active alerts.</p>
-            <p className="noc-empty-desc">
-              All monitored conditions are within configured thresholds.
-            </p>
+        ))}
+      </section>
+
+      <div className="noc-card noc-filter-bar" role="group" aria-label="Filter alerts">
+        <div className="noc-filter-bar__group">
+          <span className="noc-filter-bar__label" id="alerts-status-label">Status</span>
+          <div className="seg" role="group" aria-labelledby="alerts-status-label">
+            {STATUS_OPTIONS.map(o => (
+              <button
+                key={o.value}
+                type="button"
+                className="seg__btn"
+                aria-pressed={statusFilter === o.value}
+                onClick={() => setStatusFilter(o.value)}
+              >
+                {o.label}
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="noc-table-scroll">
-            <table className="noc-data-table">
-              <thead>
-                <tr>
-                  <th style={{ width: '110px' }}>SEVERITY</th>
-                  <th>ALERT / MESSAGE</th>
-                  <th style={{ width: '110px' }}>SOURCE</th>
-                  <th style={{ width: '130px' }}>METRIC / OBSERVED</th>
-                  <th style={{ width: '160px' }}>OPENED</th>
-                  <th style={{ width: '160px' }}>LAST SEEN</th>
-                  <th style={{ width: '110px' }}>STATUS</th>
-                  <th style={{ width: '130px', textAlign: 'right' }}>ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.map(a => (
-                  <tr key={a.id} className={`noc-alert-row ${a.status.toLowerCase()}`}>
-                    <td>{getSeverityBadge(a.severity)}</td>
-                    <td>
-                      <div className="noc-alert-title mono">{a.type}</div>
-                      <div className="noc-alert-msg">{a.message}</div>
-                    </td>
-                    <td>
-                      <span className="noc-source-chip mono">{a.source}</span>
-                    </td>
-                    <td>
-                      <div className="noc-metric-val mono">
-                        {a.observed_value !== null ? `${a.observed_value.toFixed(1)}` : '—'}
-                        {a.threshold_value !== null && (
-                          <span className="noc-thresh-val"> / {a.threshold_value.toFixed(1)}</span>
-                        )}
-                      </div>
-                      <div className="noc-metric-name mono">{a.metric_name}</div>
-                    </td>
-                    <td>
-                      <span className="mono text-secondary" title={a.opened_at_utc}>
-                        {new Date(a.opened_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="mono text-secondary" title={a.last_seen_at_utc}>
-                        {new Date(a.last_seen_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                      </span>
-                      {a.occurrence_count > 1 && (
-                        <span className="noc-count-badge mono">×{a.occurrence_count}</span>
-                      )}
-                    </td>
-                    <td>{getStatusBadge(a.status)}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="noc-actions-cell">
-                        {a.status === 'OPEN' && (
-                          <button
-                            onClick={() => handleAcknowledge(a.id)}
-                            disabled={acknowledgingId === a.id}
-                            className="noc-btn-ack"
-                            title="Acknowledge alert"
-                          >
-                            <Check size={12} />
-                            <span>Ack</span>
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setSelectedAlert(a)}
-                          className="noc-btn-inspect"
-                          title="Inspect alert details"
-                        >
-                          <Eye size={12} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        </div>
+        <div className="noc-filter-bar__group">
+          <span className="noc-filter-bar__label" id="alerts-sev-label">Severity</span>
+          <div className="seg" role="group" aria-labelledby="alerts-sev-label">
+            {SEVERITY_OPTIONS.map(o => (
+              <button
+                key={o.value}
+                type="button"
+                className="seg__btn"
+                aria-pressed={severityFilter === o.value}
+                onClick={() => setSeverityFilter(o.value)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div aria-live="polite">
+        {ackError && (
+          <div className="noc-notice tone-critical">
+            <AlertCircle size={14} aria-hidden="true" />
+            <span>{ackError}</span>
           </div>
         )}
       </div>
 
-      {/* 3. Detail Drawer / Modal */}
-      {selectedAlert && (
-        <div className="noc-modal-backdrop" onClick={() => setSelectedAlert(null)}>
-          <div className="noc-modal-content" onClick={e => e.stopPropagation()}>
-            <div className="noc-modal-header">
-              <div className="noc-modal-title-group">
-                {getSeverityBadge(selectedAlert.severity)}
-                <h3 className="noc-modal-title mono">{selectedAlert.type}</h3>
-              </div>
-              <button 
-                className="noc-modal-close" 
-                onClick={() => setSelectedAlert(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
+      <div className="noc-card noc-table-card">{renderBody()}</div>
 
-            <div className="noc-modal-body">
-              <p className="noc-modal-message">{selectedAlert.message}</p>
-
-              <div className="noc-detail-grid">
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">ALERT ID</span>
-                  <span className="noc-detail-value mono">{selectedAlert.alert_id}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">STATUS</span>
-                  <span className="noc-detail-value">{getStatusBadge(selectedAlert.status)}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">SOURCE</span>
-                  <span className="noc-detail-value mono">{selectedAlert.source}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">METRIC</span>
-                  <span className="noc-detail-value mono">{selectedAlert.metric_name}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">OBSERVED VALUE</span>
-                  <span className="noc-detail-value mono">
-                    {selectedAlert.observed_value !== null ? selectedAlert.observed_value.toFixed(2) : 'Unavailable'}
-                  </span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">THRESHOLD</span>
-                  <span className="noc-detail-value mono">
-                    {selectedAlert.threshold_value !== null ? selectedAlert.threshold_value.toFixed(2) : 'N/A'}
-                  </span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">OCCURRENCE COUNT</span>
-                  <span className="noc-detail-value mono">{selectedAlert.occurrence_count}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">OPENED AT (UTC)</span>
-                  <span className="noc-detail-value mono">{selectedAlert.opened_at_utc}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">LAST SEEN (UTC)</span>
-                  <span className="noc-detail-value mono">{selectedAlert.last_seen_at_utc}</span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">ACKNOWLEDGED AT</span>
-                  <span className="noc-detail-value mono">
-                    {selectedAlert.acknowledged_at_utc || 'Not acknowledged'}
-                  </span>
-                </div>
-                <div className="noc-detail-item">
-                  <span className="noc-detail-label">RESOLVED AT</span>
-                  <span className="noc-detail-value mono">
-                    {selectedAlert.resolved_at_utc || 'Condition still active'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="noc-modal-footer">
-              {selectedAlert.status === 'OPEN' && (
-                <button
-                  onClick={() => handleAcknowledge(selectedAlert.id)}
-                  className="noc-btn-ack"
-                  disabled={acknowledgingId === selectedAlert.id}
-                >
-                  <Check size={14} />
-                  <span>Acknowledge Alert</span>
-                </button>
-              )}
-              <button 
-                className="noc-btn-secondary" 
-                onClick={() => setSelectedAlert(null)}
-              >
+      <SlideOver
+        open={selectedAlert !== null}
+        onClose={() => setSelectedAlert(null)}
+        badge={selectedAlert && <SeverityBadge severity={selectedAlert.severity} />}
+        title={selectedAlert?.type ?? ''}
+        footer={
+          selectedAlert && (
+            <>
+              <button type="button" className="noc-btn-secondary" onClick={() => setSelectedAlert(null)}>
                 Close
               </button>
-            </div>
-          </div>
-        </div>
-      )}
+              {selectedAlert.status === 'OPEN' && (
+                <button
+                  type="button"
+                  onClick={() => handleAcknowledge(selectedAlert)}
+                  className="noc-btn-primary"
+                  disabled={acknowledgingId === selectedAlert.id}
+                >
+                  <Check size={14} aria-hidden="true" />
+                  {acknowledgingId === selectedAlert.id ? 'Acknowledging…' : 'Acknowledge alert'}
+                </button>
+              )}
+            </>
+          )
+        }
+      >
+        {selectedAlert && (
+          <>
+            <p className="noc-modal-message">{selectedAlert.message}</p>
+            <dl className="detail-list">
+              <dt>Status</dt>
+              <dd><StatusBadge status={selectedAlert.status} /></dd>
+              <dt>Source</dt>
+              <dd className="mono">{selectedAlert.source}</dd>
+              <dt>Metric</dt>
+              <dd className="mono">{selectedAlert.metric_name}</dd>
+              <dt>Observed</dt>
+              <dd className="mono">{selectedAlert.observed_value === null ? 'Not recorded' : selectedAlert.observed_value.toFixed(2)}</dd>
+              <dt>Limit</dt>
+              <dd className="mono">{selectedAlert.threshold_value === null ? 'No fixed limit' : selectedAlert.threshold_value.toFixed(2)}</dd>
+              <dt>Times seen</dt>
+              <dd className="mono">{selectedAlert.occurrence_count}</dd>
+              <dt>Opened (UTC)</dt>
+              <dd className="mono">{selectedAlert.opened_at_utc}</dd>
+              <dt>Last seen (UTC)</dt>
+              <dd className="mono">{selectedAlert.last_seen_at_utc}</dd>
+              <dt>Acknowledged</dt>
+              <dd className="mono">{selectedAlert.acknowledged_at_utc || 'Not yet'}</dd>
+              <dt>Resolved</dt>
+              <dd className="mono">{selectedAlert.resolved_at_utc || 'Condition still active'}</dd>
+              <dt>Alert ID</dt>
+              <dd className="mono">{selectedAlert.alert_id}</dd>
+            </dl>
+          </>
+        )}
+      </SlideOver>
     </div>
   );
 };

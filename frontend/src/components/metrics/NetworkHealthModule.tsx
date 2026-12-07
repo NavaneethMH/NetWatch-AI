@@ -17,9 +17,9 @@ export const NetworkHealthModule: React.FC<NetworkHealthModuleProps> = ({
         <div className="noc-health-header">
           <div className="noc-card-title">
             <Activity size={14} className="text-secondary" />
-            <span>NETWORK HEALTH</span>
+            <span>Network health</span>
           </div>
-          <span className="noc-badge noc-badge-stale">OFFLINE</span>
+          <span className="noc-badge noc-badge-stale">Offline</span>
         </div>
         <div className="noc-health-body">
           <div className="noc-health-score-row">
@@ -38,9 +38,9 @@ export const NetworkHealthModule: React.FC<NetworkHealthModuleProps> = ({
         <div className="noc-health-header">
           <div className="noc-card-title">
             <Activity size={14} className="text-accent" />
-            <span>NETWORK HEALTH</span>
+            <span>Network health</span>
           </div>
-          <span className="noc-badge noc-badge-warming">WARMING UP</span>
+          <span className="noc-badge noc-badge-warming">Warming up</span>
         </div>
         <div className="noc-health-body">
           <div className="noc-health-score-row">
@@ -60,29 +60,29 @@ export const NetworkHealthModule: React.FC<NetworkHealthModuleProps> = ({
       case 'HEALTHY':
         return (
           <span className="noc-badge noc-badge-healthy">
-            <ShieldCheck size={12} />
-            <span>HEALTHY</span>
+            <ShieldCheck size={12} aria-hidden="true" />
+            <span>Healthy</span>
           </span>
         );
       case 'DEGRADED':
         return (
           <span className="noc-badge noc-badge-warning">
             <AlertTriangle size={12} />
-            <span>DEGRADED</span>
+            <span>Degraded</span>
           </span>
         );
       case 'POOR':
         return (
           <span className="noc-badge noc-badge-poor">
             <AlertTriangle size={12} />
-            <span>POOR</span>
+            <span>Poor</span>
           </span>
         );
       case 'CRITICAL':
         return (
           <span className="noc-badge noc-badge-critical">
             <AlertOctagon size={12} />
-            <span>CRITICAL</span>
+            <span>Critical</span>
           </span>
         );
       default:
@@ -107,7 +107,7 @@ export const NetworkHealthModule: React.FC<NetworkHealthModuleProps> = ({
       <div className="noc-health-header">
         <div className="noc-card-title">
           <Activity size={14} className="text-accent" />
-          <span>NETWORK HEALTH</span>
+          <span>Network health</span>
         </div>
         {getStatusBadge()}
       </div>

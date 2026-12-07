@@ -12,7 +12,7 @@ export const NetworkTotalsGrid: React.FC<NetworkTotalsGridProps> = ({ totals }) 
     <div className="noc-panel">
       <div className="noc-panel-header">
         <div className="noc-panel-title-group">
-          <h3 className="noc-panel-title">NETWORK TRAFFIC TOTALS</h3>
+          <h3 className="noc-panel-title">Network traffic totals</h3>
           <span className="noc-panel-subtitle">Cumulative host socket counters since interface startup</span>
         </div>
       </div>
@@ -21,7 +21,7 @@ export const NetworkTotalsGrid: React.FC<NetworkTotalsGridProps> = ({ totals }) 
         <div className="noc-total-card">
           <div className="noc-total-header">
             <ArrowDownLeft size={13} className="color-dl" />
-            <span>TOTAL RECEIVED</span>
+            <span>Total received</span>
           </div>
           <div className="noc-total-val mono">
             {totals ? formatBytes(totals.bytes_recv) : '—'}
@@ -34,7 +34,7 @@ export const NetworkTotalsGrid: React.FC<NetworkTotalsGridProps> = ({ totals }) 
         <div className="noc-total-card">
           <div className="noc-total-header">
             <ArrowUpRight size={13} className="color-ul" />
-            <span>TOTAL SENT</span>
+            <span>Total sent</span>
           </div>
           <div className="noc-total-val mono">
             {totals ? formatBytes(totals.bytes_sent) : '—'}
@@ -47,7 +47,7 @@ export const NetworkTotalsGrid: React.FC<NetworkTotalsGridProps> = ({ totals }) 
         <div className="noc-total-card">
           <div className="noc-total-header">
             <Radio size={13} color="#a78bfa" />
-            <span>AGGREGATE PACKETS</span>
+            <span>Aggregate packets</span>
           </div>
           <div className="noc-total-val mono">
             {totals ? (totals.packets_recv + totals.packets_sent).toLocaleString() : '—'}
@@ -60,7 +60,7 @@ export const NetworkTotalsGrid: React.FC<NetworkTotalsGridProps> = ({ totals }) 
         <div className="noc-total-card">
           <div className="noc-total-header">
             <AlertOctagon size={13} color={totals && (totals.dropin + totals.errin > 0) ? 'var(--status-critical)' : 'var(--status-ok)'} />
-            <span>DROPS & ERRORS</span>
+            <span>Drops & errors</span>
           </div>
           <div className="noc-total-val mono" style={{ color: totals && (totals.dropin + totals.errin > 0) ? 'var(--status-critical)' : 'var(--text-main)' }}>
             {totals ? (totals.dropin + totals.dropout + totals.errin + totals.errout).toLocaleString() : '—'}

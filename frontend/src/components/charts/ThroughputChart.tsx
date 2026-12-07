@@ -31,9 +31,9 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({
     <div className="noc-panel noc-chart-panel">
       <div className="noc-panel-header">
         <div className="noc-panel-title-group">
-          <h3 className="noc-panel-title">NETWORK THROUGHPUT</h3>
+          <h3 className="noc-panel-title">Network throughput</h3>
           <span className="noc-panel-subtitle">
-            {selectedRange === 'LIVE' ? 'Real-time WebSocket stream deltas' : `Historical archive (${selectedRange})`}
+            {selectedRange === 'LIVE' ? 'Live, from the telemetry stream' : `Stored history, last ${selectedRange}`}
           </span>
         </div>
 
@@ -49,14 +49,16 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({
             </div>
           </div>
 
-          <div className="noc-pill-group">
+          <div className="noc-pill-group" role="group" aria-label="Time range">
             {(['LIVE', '5m', '15m', '1h'] as TimeRangeOption[]).map(option => (
               <button
                 key={option}
+                type="button"
                 onClick={() => onRangeChange(option)}
+                aria-pressed={selectedRange === option}
                 className={`noc-pill-btn ${selectedRange === option ? 'active' : ''}`}
               >
-                {option}
+                {option === 'LIVE' ? 'Live' : option}
               </button>
             ))}
           </div>
@@ -67,7 +69,7 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({
         {isLoading ? (
           <div className="noc-empty-state">
             <RefreshCw size={20} className="animate-spin text-dim" />
-            <span>Querying telemetry data...</span>
+            <span>Loading telemetry…</span>
           </div>
         ) : data.length === 0 ? (
           <div className="noc-empty-state">

@@ -71,7 +71,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <TrendingDown size={14} className="color-dl" aria-hidden="true" />
-            <span>DOWNLOAD</span>
+            <span>Download</span>
           </div>
           <span className="noc-cell-delta mono">
             {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : ''}
@@ -93,7 +93,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <TrendingUp size={14} className="color-ul" aria-hidden="true" />
-            <span>UPLOAD</span>
+            <span>Upload</span>
           </div>
           <span className="noc-cell-delta mono">
             {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : ''}
@@ -115,7 +115,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <Activity size={14} color="#f43f5e" aria-hidden="true" />
-            <span>LATENCY</span>
+            <span>Latency</span>
           </div>
           <span className="noc-cell-sub-info mono">{latency?.target ?? ''}</span>
         </div>
@@ -140,7 +140,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <Cpu size={14} color="#a78bfa" aria-hidden="true" />
-            <span>CPU UTILIZATION</span>
+            <span>CPU utilization</span>
           </div>
           <span className="noc-cell-sub-info">
             {system?.cpu.core_count_logical ? `${system.cpu.core_count_logical} cores` : ''}
@@ -161,7 +161,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <Layers size={14} color="#60a5fa" aria-hidden="true" />
-            <span>SYSTEM RAM</span>
+            <span>System RAM</span>
           </div>
           <span className="noc-cell-sub-info mono">
             {system ? `${formatBytes(system.memory.used_bytes)} / ${formatBytes(system.memory.total_bytes)}` : ''}
@@ -188,7 +188,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <HardDrive size={14} color="#34d399" aria-hidden="true" />
-            <span>DISK STORAGE</span>
+            <span>Disk storage</span>
           </div>
           <span className="noc-cell-sub-info mono">{system?.disk.mount_point ?? ''}</span>
         </div>
@@ -213,7 +213,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <Clock size={14} color="#fbbf24" aria-hidden="true" />
-            <span>HOST UPTIME</span>
+            <span>Host uptime</span>
           </div>
         </div>
         <div className="noc-cell-body">

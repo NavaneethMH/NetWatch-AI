@@ -10,6 +10,7 @@ import {
   Menu,
   X
 } from 'lucide-react';
+import { Tooltip } from '../ui/Tooltip';
 import type { ConnectionState } from '../../types/telemetry';
 
 interface HeaderProps {
@@ -55,7 +56,7 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="noc-brand-title">
             NETWATCH <span className="noc-brand-accent">AI</span>
           </span>
-          <span className="noc-brand-subtitle">NOC OBSERVABILITY</span>
+          <span className="noc-brand-subtitle">Network monitoring</span>
         </div>
       </div>
 
@@ -67,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         <div className="noc-badge noc-badge-db" title="Telemetry is stored in a local SQLite database">
           <Database size={12} color="var(--status-ok)" aria-hidden="true" />
-          <span>SQLITE WAL</span>
+          <span>SQLite WAL</span>
         </div>
 
         <div role="status" aria-live="polite" aria-atomic="true">
@@ -82,14 +83,14 @@ export const Header: React.FC<HeaderProps> = ({
           {connState === 'DELAYED' && (
             <div className="noc-badge badge-warning" title="No update for more than 4.5 seconds">
               <span className="pulse-dot" style={{ backgroundColor: 'var(--status-warning)' }} aria-hidden="true"></span>
-              <span>DELAYED</span>
+              <span>Delayed</span>
             </div>
           )}
 
           {connState === 'CONNECTING' && (
             <div className="noc-badge badge-info" title="Connecting to the live stream">
               <RefreshCw size={11} className="animate-spin" aria-hidden="true" />
-              <span>CONNECTING</span>
+              <span>Connecting</span>
             </div>
           )}
 
@@ -97,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="noc-badge badge-critical" title="Not receiving live updates">
               <span className="pulse-dot" style={{ backgroundColor: 'var(--status-critical)' }} aria-hidden="true"></span>
               <WifiOff size={12} aria-hidden="true" />
-              <span>OFFLINE</span>
+              <span>Offline</span>
             </div>
           )}
         </div>
@@ -107,26 +108,28 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="mono noc-sync-val">{lastSyncFormatted}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenAuth}
-          className={`noc-btn-icon${hasSession ? ' is-signed-in' : ''}`}
-          title={hasSession ? 'Signed in' : 'Sign in'}
-          aria-label={hasSession ? 'Signed in. Manage session' : 'Sign in'}
-          id="header-auth-btn"
-        >
-          <Key size={13} aria-hidden="true" />
-        </button>
+        <Tooltip label={hasSession ? 'Manage session' : 'Sign in'}>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className={`noc-btn-icon${hasSession ? ' is-signed-in' : ''}`}
+            aria-label={hasSession ? 'Manage session (signed in)' : 'Sign in'}
+            id="header-auth-btn"
+          >
+            <Key size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          onClick={onReconnect}
-          className="noc-btn-icon"
-          title="Reconnect live stream"
-          aria-label="Reconnect live stream"
-        >
-          <RefreshCw size={13} aria-hidden="true" />
-        </button>
+        <Tooltip label="Reconnect live stream" alignEnd>
+          <button
+            type="button"
+            onClick={onReconnect}
+            className="noc-btn-icon"
+            aria-label="Reconnect live stream"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

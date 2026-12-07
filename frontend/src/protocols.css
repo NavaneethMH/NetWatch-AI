@@ -5,18 +5,14 @@
 
 .protocols-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 12px;
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
 
-@media (max-width: 900px) {
-  .protocols-grid {
-    grid-template-columns: 1fr;
-  }
-}
+
 
 .protocol-card {
   background: var(--bg-panel);
@@ -29,10 +25,10 @@
 }
 
 .protocol-card-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-main);
-  text-transform: uppercase;
+  text-transform: none;
   letter-spacing: 0.05em;
   display: flex;
   align-items: center;
@@ -51,7 +47,6 @@
 
 .dist-segment {
   height: 100%;
-  transition: width 0.3s ease;
 }
 
 .dist-segment--tcp   { background: var(--accent-cyan, #00e5ff); }
@@ -108,7 +103,7 @@
 }
 
 .perm-warning-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--status-warning, var(--status-warning));
   margin: 0 0 4px 0;

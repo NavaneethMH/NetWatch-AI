@@ -12,14 +12,23 @@ import {
   Clock,
   X,
   Info,
+  KeyRound,
   Loader2,
+  SearchX,
 } from 'lucide-react';
 import type { DeviceItem, DeviceListResponse, DiscoveryStatus, DeviceSummary } from '../types/telemetry';
 import { getAuthHeaders } from '../utils/auth';
 import { apiUrl } from '../utils/api';
+import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
+import type { LoadError } from '../utils/loadError';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SlideOver } from '../components/ui/SlideOver';
+import { StateMessage } from '../components/ui/StateMessage';
+import { Tooltip } from '../components/ui/Tooltip';
 
 interface DevicesPageProps {
   deviceSummary?: DeviceSummary | null;
+  onOpenAuth: () => void;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -46,17 +55,17 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
   const cfg: Record<string, { color: string; icon: React.ReactNode; label: string }> = {
     ONLINE: {
       color: 'status-badge--online',
-      icon: <CheckCircle2 size={12} />,
+      icon: <CheckCircle2 size={12} aria-hidden="true" />,
       label: 'Online',
     },
     OFFLINE: {
       color: 'status-badge--offline',
-      icon: <X size={12} />,
+      icon: <X size={12} aria-hidden="true" />,
       label: 'Offline',
     },
     UNKNOWN: {
       color: 'status-badge--unknown',
-      icon: <AlertCircle size={12} />,
+      icon: <AlertCircle size={12} aria-hidden="true" />,
       label: 'Unknown',
     },
   };
@@ -101,8 +110,8 @@ const DiscoveryStatusBar: React.FC<{
         )}
 
         {ds?.limitation && (
-          <span className="devices-status-bar__note" title={ds.limitation}>
-            <Info size={12} /> {ds.limitation.slice(0, 80)}{ds.limitation.length > 80 ? '…' : ''}
+          <span className="devices-status-bar__note">
+            <Info size={12} aria-hidden="true" /> {ds.limitation}
           </span>
         )}
       </div>
@@ -124,63 +133,37 @@ const DiscoveryStatusBar: React.FC<{
           disabled={isScanning}
           id="devices-rescan-btn"
         >
-          <RefreshCw size={13} className={isScanning ? 'spin' : ''} />
-          {isScanning ? 'Scanning…' : 'Rescan'}
+          <RefreshCw size={14} className={isScanning ? 'spin' : ''} aria-hidden="true" />
+          {isScanning ? 'Scanning…' : 'Scan network'}
         </button>
       </div>
     </div>
   );
 };
 
-// ─── Device Detail Modal ─────────────────────────────────────────────────────
+// ─── Device details (slide-over body) ────────────────────────────────────────
 
-const DeviceDetailModal: React.FC<{ device: DeviceItem; onClose: () => void }> = ({
-  device,
-  onClose,
-}) => (
-  <div className="modal-backdrop" onClick={onClose}>
-    <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-      <div className="modal-header">
-        <div className="modal-title">
-          <Monitor size={18} />
-          Device Details
-        </div>
-        <button className="modal-close" onClick={onClose}>
-          <X size={16} />
-        </button>
-      </div>
-      <div className="modal-body">
-        <div className="detail-grid">
-          <DetailRow label="Status" value={<StatusBadge status={device.status} />} />
-          <DetailRow label="IP Address" value={device.ip_address} mono />
-          <DetailRow label="MAC Address" value={formatMac(device.mac_address)} mono />
-          <DetailRow label="Hostname" value={formatHostname(device.hostname)} />
-          <DetailRow label="Interface" value={device.interface_name} mono />
-          <DetailRow
-            label="First Seen"
-            value={`${device.first_seen_utc} (${formatRelativeTime(device.first_seen)})`}
-          />
-          <DetailRow
-            label="Last Seen"
-            value={`${device.last_seen_utc} (${formatRelativeTime(device.last_seen)})`}
-          />
-          <DetailRow label="Missed Scans" value={String(device.missed_scan_count)} />
-          <DetailRow label="Database ID" value={String(device.id)} />
-        </div>
-      </div>
-    </div>
-  </div>
-);
-
-const DetailRow: React.FC<{ label: string; value: React.ReactNode; mono?: boolean }> = ({
-  label,
-  value,
-  mono,
-}) => (
-  <div className="detail-row">
-    <span className="detail-label">{label}</span>
-    <span className={`detail-value${mono ? ' detail-value--mono' : ''}`}>{value}</span>
-  </div>
+const DeviceDetails: React.FC<{ device: DeviceItem }> = ({ device }) => (
+  <dl className="detail-list" style={{ marginTop: 0 }}>
+    <dt>Status</dt>
+    <dd><StatusBadge status={device.status} /></dd>
+    <dt>IP address</dt>
+    <dd className="mono">{device.ip_address}</dd>
+    <dt>MAC address</dt>
+    <dd className="mono">{formatMac(device.mac_address)}</dd>
+    <dt>Hostname</dt>
+    <dd>{formatHostname(device.hostname)}</dd>
+    <dt>Interface</dt>
+    <dd className="mono">{device.interface_name}</dd>
+    <dt>First seen</dt>
+    <dd>{device.first_seen_utc} ({formatRelativeTime(device.first_seen)})</dd>
+    <dt>Last seen</dt>
+    <dd>{device.last_seen_utc} ({formatRelativeTime(device.last_seen)})</dd>
+    <dt>Missed scans</dt>
+    <dd className="mono">{device.missed_scan_count}</dd>
+    <dt>Record ID</dt>
+    <dd className="mono">{device.id}</dd>
+  </dl>
 );
 
 // ─── Sort helper ─────────────────────────────────────────────────────────────
@@ -216,12 +199,14 @@ function sortDevices(
 
 // ─── Main Page ───────────────────────────────────────────────────────────────
 
-export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
+export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenAuth }) => {
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [discoveryStatus, setDiscoveryStatus] = useState<DiscoveryStatus | null>(null);
   const [totalKnown, setTotalKnown] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [loadError, setLoadError] = useState<LoadError | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE'>('ALL');
@@ -246,12 +231,14 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
 
       const headers = getAuthHeaders();
       const res = await fetch(url, { headers, credentials: 'include' });
-      if (res.ok) {
-        const data: DeviceListResponse = await res.json();
-        setDevices(data.items);
-        setTotalKnown(data.total);
-      }
-    } catch (_) {/* network error — keep stale data */}
+      const data = await readJsonOrThrow<DeviceListResponse>(res);
+      setDevices(data.items);
+      setTotalKnown(data.total);
+      setLoadError(null);
+    } catch (err) {
+      // Keep the last good list on screen; say why it isn't updating.
+      setLoadError(describeLoadError(err, 'devices'));
+    }
   }, [statusFilter, search]);
 
   // ── Fetch discovery status ──
@@ -266,7 +253,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
         setDiscoveryStatus(ds);
         if (ds.status !== 'SCANNING') setScanning(false);
       }
-    } catch (_) {}
+    } catch { /* status poll; the next poll retries */ }
   }, []);
 
   // ── Initial load + periodic refresh ──
@@ -292,9 +279,26 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
   const handleScan = useCallback(async () => {
     if (scanning || discoveryStatus?.status === 'SCANNING') return;
     setScanning(true);
+    setScanNotice(null);
     try {
       const headers = getAuthHeaders();
-      await fetch(apiUrl('/api/devices/scan'), { method: 'POST', headers, credentials: 'include' });
+      const res = await fetch(apiUrl('/api/devices/scan'), { method: 'POST', headers, credentials: 'include' });
+      if (res.status === 401) {
+        setScanning(false);
+        setScanNotice('Sign in to start a scan.');
+        return;
+      }
+      if (res.status === 429) {
+        const wait = Number(res.headers.get('Retry-After')) || null;
+        setScanning(false);
+        setScanNotice(wait ? `A scan ran recently. Scan again in ${wait} s.` : 'A scan ran recently. Wait a minute, then scan again.');
+        return;
+      }
+      if (!res.ok) {
+        setScanning(false);
+        setScanNotice(`The scan didn't start (the backend answered ${res.status}). Try again.`);
+        return;
+      }
       // Poll status until IDLE
       let attempts = 0;
       if (scanPollRef.current) clearInterval(scanPollRef.current);
@@ -305,14 +309,20 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
         if (attempts > 60) clearInterval(poll); // safety cap: 60 * 2s = 2min
       }, 2000);
       scanPollRef.current = poll;
-    } catch (_) {
+    } catch {
       setScanning(false);
+      setScanNotice("Can't reach the backend, so the scan didn't start.");
     }
   }, [scanning, discoveryStatus, fetchDiscoveryStatus, fetchDevices]);
 
   // ── Sort & filter ──
   const sorted = sortDevices(devices, sortKey, sortDir);
-  const onlineCount = devices.filter((d) => d.status === 'ONLINE').length;
+  // Counts come from the live summary (whole inventory), never from the
+  // filtered list, so they don't change when a filter is applied.
+  const knownCount = deviceSummary?.known ?? null;
+  const onlineTotal = deviceSummary?.online ?? null;
+  const filtersActive = search !== '' || statusFilter !== 'ALL';
+  const clearFilters = () => { setSearch(''); setStatusFilter('ALL'); };
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -327,119 +337,187 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
 
   return (
     <div className="page-container">
-      {/* Header */}
-      <div className="page-header">
-        <div className="page-header__left">
-          <Wifi size={20} className="page-icon" />
-          <div>
-            <h1 className="page-title">LAN Devices</h1>
-            <p className="page-subtitle">
-              {onlineCount} online · {totalKnown} known
-              {deviceSummary ? ` · discovery ${deviceSummary.discovery_status.toLowerCase()}` : ''}
-            </p>
-          </div>
-        </div>
-      </div>
+      <PageHeader
+        icon={Wifi}
+        title="Devices"
+        subtitle={
+          knownCount != null && onlineTotal != null
+            ? `${onlineTotal} online of ${knownCount} known on the local network. Discovery is ${deviceSummary!.discovery_status.toLowerCase()}.`
+            : 'Devices seen on the local network by ARP and ICMP discovery.'
+        }
+      />
 
-      {/* Discovery status bar */}
       <DiscoveryStatusBar
         ds={discoveryStatus}
         onScan={handleScan}
         scanning={scanning}
       />
 
-      {/* UNAVAILABLE / ERROR notice */}
+      {scanNotice && (
+        <div className="noc-notice tone-warning" role="status">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{scanNotice}</span>
+          {scanNotice.startsWith('Sign in') && (
+            <button type="button" className="noc-btn-secondary" onClick={onOpenAuth}>Sign in</button>
+          )}
+        </div>
+      )}
+
       {(discoveryStatus?.status === 'UNAVAILABLE' || discoveryStatus?.status === 'ERROR') && (
-        <div className="devices-alert-banner">
-          <AlertCircle size={16} />
+        <div className="devices-alert-banner" role="status">
+          <AlertCircle size={16} aria-hidden="true" />
           <div>
             <strong>Discovery {discoveryStatus.status.toLowerCase()}:</strong>{' '}
-            {discoveryStatus.error ?? discoveryStatus.limitation ?? 'Unknown error.'}
+            {discoveryStatus.error ?? discoveryStatus.limitation ?? 'No reason reported.'}
             <br />
             <span className="devices-alert-sub">
-              Other NetWatch features (telemetry, alerts, latency) continue to function normally.
+              Telemetry, alerts and latency keep working without discovery.
             </span>
           </div>
         </div>
       )}
 
-      {/* Filters */}
-      <div className="devices-toolbar">
-        <div className="search-box">
-          <Search size={14} className="search-icon" />
-          <input
-            id="devices-search"
-            type="text"
-            className="search-input"
-            placeholder="Search IP, MAC, or hostname…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button className="search-clear" onClick={() => setSearch('')}>
-              <X size={12} />
-            </button>
-          )}
+      <div className="noc-card noc-filter-bar" role="search" aria-label="Filter devices">
+        <div className="noc-filter-bar__group" style={{ flex: '1 1 240px' }}>
+          <label className="noc-filter-bar__label" htmlFor="devices-search">Search</label>
+          <div className="noc-input-icon">
+            <Search size={14} aria-hidden="true" />
+            <input
+              id="devices-search"
+              type="text"
+              className="devices-search-input"
+              placeholder="IP, MAC or hostname"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={search ? { paddingRight: '44px' } : undefined}
+            />
+            {search && (
+              <span style={{ position: 'absolute', right: 2 }}>
+                <Tooltip label="Clear search" alignEnd>
+                  <button type="button" className="search-clear noc-btn-icon" onClick={() => setSearch('')} aria-label="Clear search">
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="filter-tabs">
-          {(['ALL', 'ONLINE', 'OFFLINE'] as const).map((s) => (
-            <button
-              key={s}
-              className={`filter-tab${statusFilter === s ? ' filter-tab--active' : ''}`}
-              onClick={() => setStatusFilter(s)}
-              id={`devices-filter-${s.toLowerCase()}`}
-            >
-              {s === 'ALL' ? `All (${totalKnown})` : s === 'ONLINE' ? `Online (${onlineCount})` : `Offline (${totalKnown - onlineCount})`}
-            </button>
-          ))}
+        <div className="noc-filter-bar__group">
+          <span className="noc-filter-bar__label" id="devices-status-label">Status</span>
+          <div className="seg" role="group" aria-labelledby="devices-status-label">
+            {(['ALL', 'ONLINE', 'OFFLINE'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                className="seg__btn"
+                aria-pressed={statusFilter === s}
+                onClick={() => setStatusFilter(s)}
+                id={`devices-filter-${s.toLowerCase()}`}
+              >
+                {s === 'ALL'
+                  ? `All${knownCount != null ? ` (${knownCount})` : ''}`
+                  : s === 'ONLINE'
+                    ? `Online${onlineTotal != null ? ` (${onlineTotal})` : ''}`
+                    : 'Offline'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Table */}
+      {loadError && devices.length > 0 && (
+        <div className="noc-notice tone-critical" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{loadError.title}. Showing the last list that loaded.</span>
+        </div>
+      )}
+
       <div className="table-wrapper">
         {isLoading ? (
-          <div className="table-loading">
-            <Loader2 size={24} className="spin" />
-            <span>Loading devices…</span>
+          <div className="noc-state" aria-busy="true">
+            <span className="noc-skeleton" style={{ width: '60%' }} />
+            <span className="noc-skeleton" style={{ width: '80%' }} />
+            <span className="noc-skeleton" style={{ width: '70%' }} />
+            <span className="sr-only">Loading devices…</span>
           </div>
+        ) : loadError && devices.length === 0 ? (
+          <StateMessage
+            icon={loadError.needsSignIn ? KeyRound : AlertCircle}
+            tone={loadError.needsSignIn ? 'info' : 'critical'}
+            title={loadError.title}
+            body={loadError.body}
+            details={loadError.needsSignIn ? undefined : loadError.details}
+            actions={
+              loadError.needsSignIn ? (
+                <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
+                  <KeyRound size={14} aria-hidden="true" /> Sign in
+                </button>
+              ) : (
+                <button type="button" className="noc-btn-secondary" onClick={() => fetchDevices()}>
+                  <RefreshCw size={14} aria-hidden="true" /> Try again
+                </button>
+              )
+            }
+          />
+        ) : sorted.length === 0 && filtersActive ? (
+          <StateMessage
+            icon={SearchX}
+            title="No devices match these filters"
+            body="Other devices may be listed under a different status or name."
+            actions={
+              <button type="button" className="noc-btn-secondary" onClick={clearFilters}>
+                Clear all filters
+              </button>
+            }
+          />
         ) : sorted.length === 0 ? (
-          <div className="table-empty">
-            <Monitor size={40} className="table-empty__icon" />
-            <p className="table-empty__title">No devices found</p>
-            <p className="table-empty__sub">
-              {devices.length === 0
-                ? 'Click Rescan to discover LAN devices.'
-                : 'No devices match your current filter.'}
-            </p>
-          </div>
+          <StateMessage
+            icon={Monitor}
+            title="No devices discovered yet"
+            body="Discovery runs in the background. Scan now to look for devices on this subnet."
+            actions={
+              <button type="button" className="noc-btn-primary" onClick={handleScan} disabled={scanning}>
+                <RefreshCw size={14} aria-hidden="true" /> Scan network
+              </button>
+            }
+          />
         ) : (
+          <div className="noc-table-scroll">
           <table className="devices-table" id="devices-table">
             <thead>
               <tr>
-                <SortableTh label="STATUS" {...sortProps('status')} />
-                <SortableTh label="DEVICE" {...sortProps('hostname')} />
-                <SortableTh label="IP ADDRESS" {...sortProps('ip_address')} />
-                <th>MAC ADDRESS</th>
-                <SortableTh label="INTERFACE" {...sortProps('interface_name')} />
-                <SortableTh label="LAST SEEN" {...sortProps('last_seen')} />
+                <SortableTh label="Status" {...sortProps('status')} />
+                <SortableTh label="Device" {...sortProps('hostname')} />
+                <SortableTh label="IP address" {...sortProps('ip_address')} />
+                <th>MAC address</th>
+                <SortableTh label="Interface" {...sortProps('interface_name')} />
+                <SortableTh label="Last seen" {...sortProps('last_seen')} />
               </tr>
             </thead>
             <tbody>
               {sorted.map((d) => (
                 <tr
                   key={d.id}
-                  className={`devices-row devices-row--${d.status.toLowerCase()}${
+                  className={`noc-row-clickable devices-row devices-row--${d.status.toLowerCase()}${
                     selectedDevice?.id === d.id ? ' devices-row--selected' : ''
                   }`}
+                  tabIndex={0}
+                  aria-label={`Inspect device ${formatHostname(d.hostname)} at ${d.ip_address}`}
                   onClick={() => setSelectedDevice(d)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedDevice(d);
+                    }
+                  }}
                   id={`device-row-${d.id}`}
                 >
                   <td>
                     <StatusBadge status={d.status} />
                   </td>
                   <td className="device-name-cell">
-                    <Monitor size={14} className={`device-icon device-icon--${d.status.toLowerCase()}`} />
+                    <Monitor size={14} className={`device-icon device-icon--${d.status.toLowerCase()}`} aria-hidden="true" />
                     <span className={!d.hostname ? 'text-muted' : ''}>
                       {formatHostname(d.hostname)}
                     </span>
@@ -452,23 +530,30 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary }) => {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
       {sorted.length > 0 && (
         <p className="table-footer">
-          Showing {sorted.length} of {totalKnown} known device{totalKnown !== 1 ? 's' : ''}
+          Showing {sorted.length} of {totalKnown} device{totalKnown !== 1 ? 's' : ''}
           {search ? ` · filtered by "${search}"` : ''}
         </p>
       )}
 
-      {/* Device detail modal */}
-      {selectedDevice && (
-        <DeviceDetailModal
-          device={selectedDevice}
-          onClose={() => setSelectedDevice(null)}
-        />
-      )}
+      <SlideOver
+        open={selectedDevice !== null}
+        onClose={() => setSelectedDevice(null)}
+        title={selectedDevice ? formatHostname(selectedDevice.hostname) : ''}
+        badge={selectedDevice ? <StatusBadge status={selectedDevice.status} /> : null}
+        footer={
+          <button type="button" className="noc-btn-secondary" onClick={() => setSelectedDevice(null)}>
+            Close
+          </button>
+        }
+      >
+        {selectedDevice && <DeviceDetails device={selectedDevice} />}
+      </SlideOver>
     </div>
   );
 };
