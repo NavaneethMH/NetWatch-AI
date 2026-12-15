@@ -15,7 +15,8 @@ import type { ConnectionState } from '../../types/telemetry';
 
 interface HeaderProps {
   connState: ConnectionState;
-  activeInterface: string;
+  /** Null when unknown; the badge is hidden rather than guessed. */
+  activeInterface: string | null;
   lastSyncFormatted: string;
   hasSession: boolean;
   navOpen: boolean;
@@ -61,10 +62,12 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="noc-header-controls">
-        <div className="noc-badge noc-badge-adapter" title="Primary active interface">
-          <Radio size={12} color="var(--accent-cyan)" aria-hidden="true" />
-          <span className="mono">{activeInterface}</span>
-        </div>
+        {activeInterface && (
+          <div className="noc-badge noc-badge-adapter" title="Primary active interface">
+            <Radio size={12} color="var(--accent-cyan)" aria-hidden="true" />
+            <span className="mono">{activeInterface}</span>
+          </div>
+        )}
 
         <div className="noc-badge noc-badge-db" title="Telemetry is stored in a local SQLite database">
           <Database size={12} color="var(--status-ok)" aria-hidden="true" />

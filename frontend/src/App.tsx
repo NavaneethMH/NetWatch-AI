@@ -144,7 +144,7 @@ export const App: React.FC = () => {
           activeAlertCount={alertsSummary?.total_active ?? 0}
           onlineDeviceCount={deviceSummary?.online ?? 0}
           connectionCount={connectionSummary?.total ?? 0}
-          protocolStatus={protocolSummary?.status ?? 'PERMISSION_REQUIRED'}
+          protocolStatus={protocolSummary?.status}
           signedIn={session === null ? null : signedIn}
         />
         <div
@@ -163,6 +163,7 @@ export const App: React.FC = () => {
               liveChartPoints={liveChartPoints}
               metricHistory={metricHistory}
               isOffline={isOffline}
+              onOpenAuth={openAuth}
             />
           )}
 
@@ -172,6 +173,7 @@ export const App: React.FC = () => {
               totals={systemData?.network_totals}
               latency={latencyData}
               isOffline={isOffline}
+              onOpenAuth={openAuth}
             />
           )}
 

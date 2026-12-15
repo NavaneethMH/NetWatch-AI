@@ -260,10 +260,13 @@ server {
 
 ## 8. Health Monitoring & Operational Troubleshooting
 
-### 8.1 Health Endpoint Semantics (`/api/health`)
-- **Liveness vs Readiness:**
-  - Liveness: Checks whether the HTTP server process is running and responding to requests.
-  - Readiness / Database Health: Performs a live `SELECT 1` against SQLite, measuring execution latency in milliseconds.
+### 8.1 Health Endpoint Semantics
+- **`/api/health` (public liveness):** `status` is `ok` whenever the HTTP process answers. `telemetry_status` says whether samples are really being stored:
+  - `STOPPED`: the storage worker is not running.
+  - `WARMING_UP`: started, first sample not stored yet.
+  - `LIVE`: a sample was stored in the last 15 seconds.
+  - `STALE`: the worker thread died, or no sample has been stored for 15 seconds.
+- **`/api/health/detailed` (requires authentication):** adds the state of each collector in `details.workers` (`running`, `failed` or `stopped`) and a live `SELECT 1` against SQLite. `status` is `degraded` when the database fails, telemetry is `STALE`, or any collector has `failed`.
   - If the database is responsive: `status: "ok"`, `details.database: "ok"`, `details.db_latency_ms: <float>`.
   - If the database fails: `status: "degraded"`, `details.database: "degraded"`, `details.db_latency_ms: null`. Status code returns HTTP 200 with degraded indication so orchestrators do not needlessly enter restart death loops for transient file locks.
 
@@ -294,4 +297,4 @@ Before deploying into service:
    ```bash
    cd frontend && npm run build
    ```
-4. Verify `/api/health` reports status `ok` and numeric `db_latency_ms`.
+4. Verify `/api/health` reports `telemetry_status: "LIVE"`, and `/api/health/detailed` (with the operator key) reports status `ok` and a numeric `db_latency_ms`.

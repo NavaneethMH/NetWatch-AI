@@ -15,8 +15,12 @@ import time
 import subprocess
 import threading
 
+# This script stores samples; never let it touch the operator's database.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
+
 from backend.core.config import settings
-from backend.database.session import SessionLocal
+from backend.database.session import Base, SessionLocal, engine
 from backend.database.models import LatencyMetricModel
 from backend.collectors.latency import LatencyCollector
 from backend.services.storage_service import storage_worker
@@ -63,6 +67,7 @@ def run_tests():
     print(f" PASS: status={snap_unreach.status}, is_reachable={snap_unreach.is_reachable}, loss={snap_unreach.packet_loss_percent}%, latency_last_ms={snap_unreach.latency_last_ms}")
 
     print("\n=== [3] Testing Exact-Once Probe Persistence (Storage Worker Independence) ===")
+    Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         count_before = db.query(LatencyMetricModel).count()

@@ -101,14 +101,24 @@ _ALLOWED_TABLES: frozenset[str] = frozenset({
     "devices",
 })
 
-_RETENTION_MAP: dict[str, int] = {
-    "system_metrics":   getattr(settings, "RETENTION_SYSTEM_SECONDS", 7 * 86400),
-    "network_metrics":  getattr(settings, "RETENTION_NETWORK_SECONDS", 7 * 86400),
-    "interface_metrics": getattr(settings, "RETENTION_IFACE_SECONDS", 7 * 86400),
-    "latency_metrics":  getattr(settings, "RETENTION_LATENCY_SECONDS", 7 * 86400),
-    "protocol_metrics": getattr(settings, "RETENTION_PROTOCOL_SECONDS", 7 * 86400),
-    "alerts":           getattr(settings, "RETENTION_ALERT_SECONDS", 30 * 86400),
-    "devices":          None,   # no expiry
+_TELEMETRY_RETENTION_SECONDS = settings.TELEMETRY_RETENTION_DAYS * 86400
+
+# What the storage worker's cleanup job really enforces. None means rows are kept
+# forever: the cleanup deliberately leaves alerts and devices alone.
+_RETENTION_MAP: dict[str, Optional[int]] = {
+    "system_metrics":    _TELEMETRY_RETENTION_SECONDS,
+    "network_metrics":   _TELEMETRY_RETENTION_SECONDS,
+    "interface_metrics": _TELEMETRY_RETENTION_SECONDS,
+    "latency_metrics":   _TELEMETRY_RETENTION_SECONDS,
+    "protocol_metrics":  _TELEMETRY_RETENTION_SECONDS,
+    "alerts":            None,
+    "devices":           None,
+}
+
+# (oldest, newest) time columns for tables that have no ``timestamp`` column.
+_TIME_COLUMNS: dict[str, tuple[str, str]] = {
+    "alerts":  ("opened_at", "opened_at"),
+    "devices": ("first_seen", "last_seen"),
 }
 
 # Sanity check: ensure all retention-map keys are in the allowlist at import time.
@@ -131,9 +141,10 @@ def get_coverage() -> AnalyticsCoverage:
             # Guard against SQL injection via table name (defense in depth).
             if table not in _ALLOWED_TABLES:
                 raise ValueError(f"Disallowed table name: {table}")
+            first_col, last_col = _TIME_COLUMNS.get(table, ("timestamp", "timestamp"))
             try:
                 cur.execute(
-                    f"SELECT COUNT(*), MIN(timestamp), MAX(timestamp) FROM {table}"  # nosec: table validated against _ALLOWED_TABLES
+                    f"SELECT COUNT(*), MIN({first_col}), MAX({last_col}) FROM {table}"  # nosec: table validated against _ALLOWED_TABLES; columns are constants
                 )
                 row = cur.fetchone()
                 count = row[0] or 0
@@ -154,8 +165,11 @@ def get_coverage() -> AnalyticsCoverage:
                         retention_human=_human_span(retention) if retention else "unlimited",
                     )
                 )
-            except sqlite3.OperationalError:
-                # Table might not exist yet (e.g. fresh install)
+            except sqlite3.OperationalError as exc:
+                # Only a table that does not exist yet (fresh install) is empty.
+                # Anything else is a real fault and must not be shown as 0 rows.
+                if "no such table" not in str(exc):
+                    raise
                 tables_out.append(TableCoverage(table=table, row_count=0))
     finally:
         conn.close()

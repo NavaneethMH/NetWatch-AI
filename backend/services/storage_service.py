@@ -8,6 +8,7 @@ import uuid
 import json
 import logging
 from datetime import datetime, timezone, timedelta
+from typing import Optional
 from backend.core.config import settings
 from backend.database.session import SessionLocal, Base, engine
 from backend.database.models import (
@@ -39,6 +40,28 @@ class TelemetryStorageWorker:
         self._thread: threading.Thread = None
         self._last_cleanup_mono: float = time.monotonic()
         self._is_running = False
+        # When the loop started, and when a sample was last stored successfully.
+        self._started_mono: Optional[float] = None
+        self._last_tick_mono: Optional[float] = None
+
+    def telemetry_status(self) -> str:
+        """Whether fresh samples are really being stored.
+
+        STOPPED     the worker was never started, or was shut down
+        WARMING_UP  started, first sample not stored yet
+        LIVE        a sample was stored recently
+        STALE       the thread died, or no sample has been stored for a while
+        """
+        if not self._is_running:
+            return "STOPPED"
+        if self._thread is None or not self._thread.is_alive():
+            return "STALE"
+        # Generous enough to ride out one 10 s SQLite busy timeout.
+        stale_after = max(15.0, self.interval * 5)
+        reference = self._last_tick_mono or self._started_mono
+        if reference is None or time.monotonic() - reference > stale_after:
+            return "STALE"
+        return "LIVE" if self._last_tick_mono is not None else "WARMING_UP"
 
     def start(self):
         """Initializes database schema, executes migrations, runs startup retention cleanup, and starts background thread."""
@@ -68,6 +91,8 @@ class TelemetryStorageWorker:
         self._last_cleanup_mono = time.monotonic()
 
         self._stop_event.clear()
+        self._last_tick_mono = None
+        self._started_mono = time.monotonic()
         self._is_running = True
         self._thread = threading.Thread(target=self._run_loop, daemon=True, name="TelemetryStorageWorker")
         self._thread.start()
@@ -86,6 +111,7 @@ class TelemetryStorageWorker:
             start_time = time.monotonic()
             try:
                 self._persist_and_broadcast_tick()
+                self._last_tick_mono = time.monotonic()
             except Exception as e:
                 logger.error(f"[TelemetryStorageWorker] Error in tick: {e}", exc_info=True)
 
