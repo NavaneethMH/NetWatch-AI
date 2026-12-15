@@ -35,7 +35,7 @@ export function describeLoadError(err: unknown, subject: string): LoadError {
       return {
         needsSignIn: true,
         title: `Sign in to see ${subject}`,
-        body: `This data is only shown to signed-in operators. Sign in with the operator key, and ${subject} load automatically.`,
+        body: `This data is only shown to signed-in operators. Sign in with the operator key to load it.`,
         details,
       };
     }

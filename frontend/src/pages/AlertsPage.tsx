@@ -267,7 +267,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
       <PageHeader
         icon={Bell}
         title="Alerts"
-        subtitle="Threshold rules on live telemetry. A rule fires only after consecutive bad samples, so brief spikes don't page you."
+        subtitle="Threshold rules on live telemetry. Most need several bad samples in a row; an unreachable target or stale probe data raises an alert at once."
         actions={
           <button type="button" onClick={fetchAlerts} className="noc-btn-secondary" disabled={isLoading && !hasLoaded}>
             <RefreshCw size={14} className={isLoading ? 'noc-spin' : ''} aria-hidden="true" />

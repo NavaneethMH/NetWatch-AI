@@ -36,7 +36,8 @@ interface UseTelemetryReturn {
   lastSyncFormatted: string;
   liveChartPoints: ChartDataPoint[];
   reconnect: () => void;
-  activeInterfaceName: string;
+  /** Null until telemetry names an interface that is up. */
+  activeInterfaceName: string | null;
 }
 
 export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
@@ -316,7 +317,7 @@ export function useTelemetry(maxLivePoints = 60): UseTelemetryReturn {
 
   const activeInterfaceName = networkData?.interfaces?.find(i => i.is_up && (i.download_mbps || i.bytes_recv > 0))?.name 
     || systemData?.interfaces?.find(i => i.is_up)?.name 
-    || 'Wi-Fi';
+    || null;
 
   return {
     systemData,

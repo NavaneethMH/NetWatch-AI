@@ -6,16 +6,27 @@ Two endpoints:
   exposes only coarse status so an anonymous caller cannot fingerprint the
   deployment, database health, or operator configuration.
 * ``GET /api/health/detailed`` — authenticated diagnostics with database
-  latency, environment, and scan cooldown. Protected by the global auth
-  middleware plus an explicit dependency.
+  latency, background workers, environment, and scan cooldown. Protected by the
+  global auth middleware plus an explicit dependency.
+
+``telemetry_status`` is STOPPED, WARMING_UP, LIVE or STALE, taken from when the
+storage worker last stored a sample. The public probe's ``status`` only says that
+the HTTP process answers, so it stays "ok" while telemetry is stale.
 """
 from fastapi import APIRouter, Depends
 import time
 import logging
 
+from backend.collectors.connections import connection_collector
+from backend.collectors.device_discovery import device_discovery
+from backend.collectors.latency import latency_collector
+from backend.collectors.network import network_collector
+from backend.collectors.packets import packet_collector
+from backend.collectors.system import system_collector
 from backend.core.config import settings
 from backend.core.security import require_auth
 from backend.schemas.health import HealthResponse
+from backend.services.storage_service import storage_worker
 
 router = APIRouter()
 logger = logging.getLogger("netwatch.api.health")
@@ -42,35 +53,64 @@ def _probe_database() -> tuple[str, float | None]:
         return "degraded", None
 
 
+def _thread_state(thread, expected: bool) -> str:
+    """"stopped" when not meant to run, otherwise "running" or "failed"."""
+    if not expected:
+        return "stopped"
+    return "running" if thread is not None and thread.is_alive() else "failed"
+
+
+def _worker_states() -> dict[str, str]:
+    """State of every background collector thread."""
+    return {
+        # These two start with the process and are never stopped.
+        "system": _thread_state(system_collector._sampler_thread, True),
+        "network": _thread_state(network_collector._sampler_thread, True),
+        "latency": _thread_state(latency_collector._thread, latency_collector._is_running),
+        "devices": _thread_state(device_discovery._thread, device_discovery._is_running),
+        "connections": _thread_state(
+            connection_collector._thread, connection_collector._is_running
+        ),
+        "packets": _thread_state(packet_collector._thread, packet_collector._is_running),
+    }
+
+
 @router.get("/health", response_model=HealthResponse)
 def get_health():
     """Minimal public liveness probe. No database or configuration details."""
     return HealthResponse(
         status="ok",
         version=settings.VERSION,
-        telemetry_status="LIVE",
+        telemetry_status=storage_worker.telemetry_status(),
         details={"uptime_seconds": round(time.time() - _START_TIME, 2)},
     )
 
 
 @router.get("/health/detailed", response_model=HealthResponse)
 def get_detailed_health(_: bool = Depends(require_auth)):
-    """Authenticated diagnostics: database latency, environment, cooldown."""
+    """Authenticated diagnostics: database, telemetry, workers, environment."""
     uptime_seconds = round(time.time() - _START_TIME, 2)
     db_status, db_latency_ms = _probe_database()
+    telemetry_status = storage_worker.telemetry_status()
+    workers = _worker_states()
 
-    overall_status = "ok" if db_status == "ok" else "degraded"
+    healthy = (
+        db_status == "ok"
+        and telemetry_status != "STALE"
+        and "failed" not in workers.values()
+    )
 
     return HealthResponse(
-        status=overall_status,
+        status="ok" if healthy else "degraded",
         version=settings.VERSION,
-        telemetry_status="LIVE",
+        telemetry_status=telemetry_status,
         details={
             "app": settings.PROJECT_NAME,
             "uptime_seconds": uptime_seconds,
             "database": db_status,
             "db_latency_ms": db_latency_ms,
-            "telemetry_engine": "operational",
+            "telemetry_engine": "operational" if telemetry_status == "LIVE" else telemetry_status.lower(),
+            "workers": workers,
             "environment": settings.ENVIRONMENT,
             "scan_cooldown_seconds": settings.DEVICE_SCAN_COOLDOWN_SECONDS,
         },

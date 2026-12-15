@@ -7,8 +7,10 @@ import {
   YAxis, 
   Tooltip 
 } from 'recharts';
-import { RefreshCw } from 'lucide-react';
+import { AlertCircle, KeyRound, RefreshCw } from 'lucide-react';
 import type { ChartDataPoint } from '../../types/telemetry';
+import type { LoadError } from '../../utils/loadError';
+import { StateMessage } from '../ui/StateMessage';
 
 export type TimeRangeOption = 'LIVE' | '5m' | '15m' | '1h';
 
@@ -17,13 +19,20 @@ interface ThroughputChartProps {
   selectedRange: TimeRangeOption;
   onRangeChange: (range: TimeRangeOption) => void;
   isLoading?: boolean;
+  /** Why stored history failed to load. Live data never sets this. */
+  error?: LoadError | null;
+  onRetry?: () => void;
+  onOpenAuth?: () => void;
 }
 
 export const ThroughputChart: React.FC<ThroughputChartProps> = ({
   data,
   selectedRange,
   onRangeChange,
-  isLoading = false
+  isLoading = false,
+  error = null,
+  onRetry,
+  onOpenAuth
 }) => {
   const [hoveredPoint, setHoveredPoint] = useState<ChartDataPoint | null>(null);
 
@@ -65,12 +74,48 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({
         </div>
       </div>
 
+      {error && data.length > 0 && (
+        <div className="noc-notice tone-critical" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{error.title}. Showing the last data that loaded.</span>
+        </div>
+      )}
+
       <div className="noc-chart-canvas">
         {isLoading ? (
           <div className="noc-empty-state">
             <RefreshCw size={20} className="animate-spin text-dim" />
             <span>Loading telemetry…</span>
           </div>
+        ) : error && data.length === 0 ? (
+          <StateMessage
+            icon={error.needsSignIn ? KeyRound : AlertCircle}
+            tone={error.needsSignIn ? 'info' : 'critical'}
+            title={error.title}
+            body={error.body}
+            details={error.needsSignIn ? undefined : error.details}
+            actions={
+              error.needsSignIn ? (
+                <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
+                  <KeyRound size={14} aria-hidden="true" /> Sign in
+                </button>
+              ) : (
+                <button type="button" className="noc-btn-secondary" onClick={onRetry}>
+                  <RefreshCw size={14} aria-hidden="true" /> Try again
+                </button>
+              )
+            }
+          />
+        ) : data.length === 0 && selectedRange !== 'LIVE' ? (
+          <StateMessage
+            title={`No samples stored in the last ${selectedRange}`}
+            body="NetWatch stores a sample every 2 seconds while the backend runs. Older data is on the History page."
+            actions={
+              <button type="button" className="noc-btn-secondary" onClick={() => onRangeChange('LIVE')}>
+                Show live throughput
+              </button>
+            }
+          />
         ) : data.length === 0 ? (
           <div className="noc-empty-state">
             <span className="noc-empty-title">Waiting for first telemetry sample</span>
@@ -123,7 +168,7 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({
                   boxShadow: '0 4px 12px rgba(0,0,0,0.5)'
                 }}
                 itemStyle={{ color: 'var(--text-main)' }}
-                formatter={(val: any) => [val !== null ? `${Number(val).toFixed(3)} Mbps` : 'NULL (WARMUP / GAP)']}
+                formatter={(val: any) => [val !== null ? `${Number(val).toFixed(3)} Mbps` : 'No data']}
               />
               <Area
                 type="monotone"
@@ -156,9 +201,9 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({
         <div className="noc-chart-readout">
           <span className="mono text-dim">{hoveredPoint.time}</span>
           <span className="noc-readout-sep">|</span>
-          <span className="mono color-dl">↓ {hoveredPoint.download !== null ? `${hoveredPoint.download.toFixed(3)} Mbps` : 'NULL'}</span>
+          <span className="mono color-dl">↓ {hoveredPoint.download !== null ? `${hoveredPoint.download.toFixed(3)} Mbps` : 'No data'}</span>
           <span className="noc-readout-sep">|</span>
-          <span className="mono color-ul">↑ {hoveredPoint.upload !== null ? `${hoveredPoint.upload.toFixed(3)} Mbps` : 'NULL'}</span>
+          <span className="mono color-ul">↑ {hoveredPoint.upload !== null ? `${hoveredPoint.upload.toFixed(3)} Mbps` : 'No data'}</span>
           <span className="noc-readout-sep">|</span>
           <span className="mono text-muted">{hoveredPoint.status}</span>
         </div>

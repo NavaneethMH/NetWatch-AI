@@ -22,6 +22,7 @@ interface SidebarProps {
   activeAlertCount?: number;
   onlineDeviceCount?: number;
   connectionCount?: number;
+  /** Undefined until the stream reports it; the badge stays hidden until then. */
   protocolStatus?: string;
   /** null while the first session check is pending. */
   signedIn?: boolean | null;
@@ -44,7 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeAlertCount = 0,
   onlineDeviceCount = 0,
   connectionCount = 0,
-  protocolStatus = 'PERMISSION_REQUIRED',
+  protocolStatus,
   signedIn = null,
 }) => {
   const protocolsLive = protocolStatus === 'LIVE';

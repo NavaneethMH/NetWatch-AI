@@ -90,9 +90,14 @@ check("missed_scan_count below threshold for online devices", all(d["missed_scan
 
 # ── 7. Offline/return behavior via service logic ──────────────────────────────
 print("\n== 7. Offline/Return Behavior (code-level) ==")
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from backend.database.device_repository import device_repo
-from backend.database.session import SessionLocal
-db = SessionLocal()
+from backend.database.session import Base
+# This section inserts a fake device, so it uses a private in-memory database.
+scratch_engine = create_engine("sqlite://")
+Base.metadata.create_all(scratch_engine)
+db = sessionmaker(bind=scratch_engine)()
 # Simulate mark_missed
 import time as time_mod
 now_ts = time_mod.time()
