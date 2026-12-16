@@ -119,7 +119,7 @@ class LatencyMetricModel(Base):
 
 class AlertModel(Base):
     """Deterministic alert model (Phase 8).
-    Tracks alert lifecycle (OPEN, ACKNOWLEDGED, RESOLVED), severity (INFO, WARNING, CRITICAL),
+    Tracks alert lifecycle (OPEN, ACKNOWLEDGED, RESOLVED), severity (INFO, MEDIUM, WARNING, CRITICAL),
     and consecutive occurrences without inserting duplicates for active conditions.
     """
     __tablename__ = "alerts"
@@ -134,7 +134,10 @@ class AlertModel(Base):
     metric_name = Column(String(64), nullable=False)
     observed_value = Column(Float, nullable=True)
     threshold_value = Column(Float, nullable=True)
-    
+    # JSON list of {"label", "value"}: the numbers behind the alert. Null for
+    # alerts stored before this existed and for rules that add nothing to them.
+    evidence = Column(Text, nullable=True)
+
     opened_at = Column(Float, nullable=False, index=True)
     opened_at_utc = Column(String(32), nullable=False)
     acknowledged_at = Column(Float, nullable=True)

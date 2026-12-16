@@ -365,7 +365,21 @@
 .connections-table,
 .devices-table,
 .noc-data-table {
-  min-width: 640px;
+  min-width: 840px;
+}
+
+.noc-data-table th,
+.noc-data-table td {
+  padding: 8px;
+}
+
+.noc-data-table th {
+  text-align: left;
+}
+
+/* Contains the hidden "Actions" header, which would otherwise widen the page. */
+.noc-table-scroll {
+  position: relative;
 }
 
 .sortable-header {

@@ -190,14 +190,28 @@ export interface AlertSummaryData {
   acknowledged_count: number;
   critical_count: number;
   warning_count: number;
+  medium_count: number;
   info_count: number;
+}
+
+export interface AlertDayCount {
+  date: string;
+  critical: number;
+  warning: number;
+  medium: number;
+  info: number;
 }
 
 export interface AlertItemData {
   id: number;
   alert_id: string;
   type: string;
-  severity: 'INFO' | 'WARNING' | 'CRITICAL' | string;
+  title: string;
+  category: 'threat' | 'connectivity' | 'host' | 'monitoring' | string;
+  explanation: string;
+  common_causes: string[];
+  evidence: { label: string; value: string }[];
+  severity: 'INFO' | 'MEDIUM' | 'WARNING' | 'CRITICAL' | string;
   status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | string;
   source: string;
   message: string;
@@ -465,5 +479,6 @@ export interface AnalyticsReport {
   total_alerts: number;
   critical_alerts: number;
   warning_alerts: number;
+  medium_alerts: number;
   info_alerts: number;
 }

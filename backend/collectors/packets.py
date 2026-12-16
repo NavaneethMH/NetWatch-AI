@@ -25,6 +25,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import psutil
 
 from backend.core.config import settings
+from backend.detection.tcp_activity import TcpEvent
 
 logger = logging.getLogger("netwatch.collectors.packets")
 
@@ -37,6 +38,7 @@ class PacketMetadata:
     transport: str    # TCP, UDP, ICMP, OTHER
     is_dns: bool      # port 53
     non_ip: bool = False  # True when frame is non-IP (ARP, LLDP, VLAN, etc.)
+    tcp_event: Optional[TcpEvent] = None  # set only for connection attempts and refusals
 
 
 @dataclass
@@ -70,6 +72,36 @@ class WindowAggregate:
     error_message: Optional[str] = None
 
 
+def _connection_event(raw: bytes, segment: bytes, version: int) -> Optional[TcpEvent]:
+    """Recognise a TCP connection attempt (SYN) or its refusal, from headers only.
+
+    Most packets are neither and leave after one comparison. A refusal is a reset
+    with sequence number 0: resets of established connections carry a real one.
+    """
+    if len(segment) < 14:
+        return None
+    flags = segment[13]
+    if flags & 0x12 == 0x02:  # SYN without ACK
+        kind = "SYN"
+    elif flags & 0x14 == 0x14 and segment[4:8] == b"\x00\x00\x00\x00":  # RST with ACK
+        kind = "REFUSED"
+    else:
+        return None
+    if version == 4:
+        if ((raw[6] & 0x1F) << 8) | raw[7]:
+            return None  # a later fragment, which has no TCP header
+        src, dst = socket.inet_ntop(socket.AF_INET, raw[12:16]), socket.inet_ntop(socket.AF_INET, raw[16:20])
+    else:
+        src, dst = socket.inet_ntop(socket.AF_INET6, raw[8:24]), socket.inet_ntop(socket.AF_INET6, raw[24:40])
+    return TcpEvent(
+        kind=kind,
+        src=src,
+        dst=dst,
+        src_port=(segment[0] << 8) | segment[1],
+        dst_port=(segment[2] << 8) | segment[3],
+    )
+
+
 def parse_raw_ip_packet(raw: bytes) -> PacketMetadata:
     """Zero-copy fast binary header decoder.
     Extracts transport protocol, IP family, port 53 DNS indicator, and size.
@@ -98,9 +130,11 @@ def parse_raw_ip_packet(raw: bytes) -> PacketMetadata:
 
     transport = "OTHER"
     is_dns = False
+    tcp_event = None
 
     if proto == 6:  # TCP
         transport = "TCP"
+        tcp_event = _connection_event(raw, payload, version)
         if len(payload) >= 4:
             sport = (payload[0] << 8) | payload[1]
             dport = (payload[2] << 8) | payload[3]
@@ -121,6 +155,7 @@ def parse_raw_ip_packet(raw: bytes) -> PacketMetadata:
         family=family,
         transport=transport,
         is_dns=is_dns,
+        tcp_event=tcp_event,
     )
 
 
@@ -134,6 +169,7 @@ class PacketCollector:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._callback: Optional[Callable[[WindowAggregate], None]] = None
+        self._tcp_callback: Optional[Callable[[TcpEvent], None]] = None
 
         self.current_interface: Optional[str] = None
         self.current_ip: Optional[str] = None
@@ -164,6 +200,13 @@ class PacketCollector:
         """
         self._callback = cb
 
+    def register_tcp_callback(self, cb: Callable[[TcpEvent], None]) -> None:
+        """Register a callback for connection attempts and refusals.
+
+        It runs on the capture thread for each one, so it must be quick.
+        """
+        self._tcp_callback = cb
+
     def record_packet(self, meta: PacketMetadata) -> None:
         """Feed a single packet metadata entry into the current window accumulator.
         Lock is held only for arithmetic increment; zero heap retention.
@@ -172,6 +215,12 @@ class PacketCollector:
           non_ip + (tcp + udp + icmp + other_transport) == total_packets
           ipv4 + ipv6 + other_network == total_packets - non_ip  (i.e. IP packets only)
         """
+        if meta.tcp_event is not None and self._tcp_callback is not None:
+            try:
+                self._tcp_callback(meta.tcp_event)
+            except Exception as ex:  # must never end the capture
+                logger.debug(f"TCP event callback failed: {ex}")
+
         with self._window_lock:
             self._total_pkts += 1
             self._total_bytes += meta.size

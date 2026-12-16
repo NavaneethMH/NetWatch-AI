@@ -22,6 +22,8 @@ from backend.database.migrations import run_migrations
 from backend.collectors.system import system_collector
 from backend.collectors.network import network_collector
 from backend.collectors.latency import latency_collector
+from backend.collectors.packets import packet_collector
+from backend.detection.threats import threat_detector
 from backend.services.alert_service import alert_service
 from backend.services.health_score_service import health_score_service
 from backend.services.broadcaster import broadcaster
@@ -205,6 +207,7 @@ class TelemetryStorageWorker:
             db.close()
 
         # 2. Evaluate deterministic alerts and compute network health score
+        self._evaluate_threats(net_snap)
         alert_summary = alert_service.evaluate_tick(sys_snap, net_snap, lat_snap)
         health_score = health_score_service.calculate_score(sys_snap, net_snap, lat_snap, alert_summary)
 
@@ -245,6 +248,27 @@ class TelemetryStorageWorker:
         }
         broadcaster.broadcast_sync(ws_payload)
 
+    def _evaluate_threats(self, net_snap):
+        """Runs the threat rules on telemetry the other collectors already hold.
+
+        A failure here must not stop host metrics or the live stream.
+        """
+        try:
+            from backend.services.connection_service import connection_service
+            from backend.services.protocol_service import protocol_service
+
+            connections, scan_ts = connection_service.get_snapshot()
+            report = threat_detector.observe(
+                net_snap=net_snap,
+                protocol_window=protocol_service.get_current(),
+                connections=connections,
+                connections_scan_ts=scan_ts,
+            )
+            if report is not None:
+                alert_service.apply_threat_report(report)
+        except Exception as e:
+            logger.error(f"[TelemetryStorageWorker] Threat evaluation failed: {e}", exc_info=True)
+
     def _run_retention_cleanup(self):
         """Purges telemetry older than TELEMETRY_RETENTION_DAYS for all time-series tables.
         Keeps alerts and devices separate (lifecycle/stateful entities).
@@ -265,6 +289,9 @@ class TelemetryStorageWorker:
             raise
         finally:
             db.close()
+
+# The threat rules need connection attempts from the headers already captured.
+packet_collector.register_tcp_callback(threat_detector.tcp_activity.record)
 
 # Global storage worker instance
 storage_worker = TelemetryStorageWorker()

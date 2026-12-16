@@ -6,18 +6,27 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from backend.database.session import get_db
-from backend.database.alert_repository import alert_repo
+from backend.database.alert_repository import alert_repo, load_evidence
+from backend.detection.catalog import CATEGORIES, describe, types_in
 from backend.schemas.alert import (
+    AlertDayCount,
     AlertItem,
     AlertListResponse,
     AlertSummary,
-    AlertAcknowledgeResponse
+    AlertAcknowledgeResponse,
+    AlertTrendResponse,
 )
 
 router = APIRouter()
 
 def _model_to_schema(a) -> AlertItem:
+    info = describe(a.type)
     return AlertItem(
+        title=info.title,
+        category=info.category,
+        explanation=info.explanation,
+        common_causes=list(info.common_causes),
+        evidence=load_evidence(a.evidence),
         id=a.id,
         alert_id=a.alert_id,
         type=a.type,
@@ -42,18 +51,22 @@ def _model_to_schema(a) -> AlertItem:
 @router.get("/alerts", response_model=AlertListResponse)
 def get_alerts(
     status: Optional[str] = Query(None, description="Filter by status (OPEN, ACKNOWLEDGED, RESOLVED)"),
-    severity: Optional[str] = Query(None, description="Filter by severity (INFO, WARNING, CRITICAL)"),
+    severity: Optional[str] = Query(None, description="Filter by severity (INFO, MEDIUM, WARNING, CRITICAL)"),
     type: Optional[str] = Query(None, description="Filter by alert type"),
+    category: Optional[str] = Query(None, description="Filter by category (threat, connectivity, host, monitoring)"),
     limit: int = Query(100, ge=1, le=1000, description="Max alerts to return"),
     db: Session = Depends(get_db)
 ):
     """Retrieves persisted alerts from SQLite with optional filtering."""
+    if category is not None and category not in CATEGORIES:
+        raise HTTPException(status_code=422, detail=f"Unknown category. Use one of: {', '.join(CATEGORIES)}")
     alerts = alert_repo.list_alerts(
         db=db,
         status=status,
         severity=severity,
         alert_type=type,
-        limit=limit
+        limit=limit,
+        alert_types=types_in(category) if category else None,
     )
     items = [_model_to_schema(a) for a in alerts]
     return AlertListResponse(
@@ -66,6 +79,21 @@ def get_alerts(
 def get_alerts_summary(db: Session = Depends(get_db)):
     """Retrieves count of active alerts grouped by status and severity."""
     return alert_repo.get_active_summary(db)
+
+@router.get("/alerts/trend", response_model=AlertTrendResponse)
+def get_alerts_trend(
+    days: int = Query(7, ge=1, le=30, description="Days to cover, today included"),
+    db: Session = Depends(get_db),
+):
+    """Alerts opened per day, by severity."""
+    items = [
+        AlertDayCount(
+            date=day["date"], critical=day["CRITICAL"], warning=day["WARNING"],
+            medium=day["MEDIUM"], info=day["INFO"],
+        )
+        for day in alert_repo.daily_counts(db, days)
+    ]
+    return AlertTrendResponse(days=days, items=items)
 
 @router.get("/alerts/{identifier}", response_model=AlertItem)
 def get_alert_by_id(identifier: str, db: Session = Depends(get_db)):

@@ -574,6 +574,7 @@ def get_report(
         total_alerts=total_alerts,
         critical_alerts=alert_counts.get("CRITICAL", 0),
         warning_alerts=alert_counts.get("WARNING", 0),
+        medium_alerts=alert_counts.get("MEDIUM", 0),
         info_alerts=alert_counts.get("INFO", 0),
     )
 

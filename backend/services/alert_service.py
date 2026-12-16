@@ -9,6 +9,10 @@ from typing import Dict, Tuple, Optional, List
 from sqlalchemy.orm import Session
 
 from backend.core.config import settings
+from backend.detection.connectivity import ConnectivityMonitor
+from backend.detection.findings import Finding, ThreatReport, Verdict, severity_rank
+from backend.detection.rules import SEVERAL, merge
+from backend.detection.threats import THREAT_TYPES
 from backend.database.session import SessionLocal
 from backend.database.alert_repository import alert_repo
 from backend.schemas.alert import AlertSummary
@@ -17,6 +21,14 @@ from backend.schemas.network import NetworkThroughputResponse
 from backend.schemas.latency import LatencySnapshot
 
 logger = logging.getLogger("netwatch.services.alert")
+
+# New rows one threat type may open per hour. Beyond it, further sources share one
+# alert, so rotating fake addresses cannot fill the table.
+MAX_NEW_THREAT_ALERTS_PER_HOUR = 10
+
+# An indicator that could not be checked for this long is closed, with a note.
+# Otherwise it would stay open forever, for example once capture rights are gone.
+UNCHECKED_EXPIRES_SECONDS = 24 * 3600
 
 class AlertConditionCheck:
     def __init__(
@@ -41,6 +53,8 @@ class AlertConditionCheck:
 
 class AlertService:
     def __init__(self):
+        self._connectivity = ConnectivityMonitor()
+        self._threats_opened: Dict[str, List[float]] = {}
         # In-memory consecutive counters: (type, source) -> count
         self._violation_counts: Dict[Tuple[str, str], int] = {}
         self._clear_counts: Dict[Tuple[str, str], int] = {}
@@ -225,30 +239,9 @@ class AlertService:
                 threshold_value=None
             ))
 
-        # 4. Latency Target Unreachable
         target_name = lat_snap.target or settings.PING_TARGET
-        if lat_snap.status == "UNREACHABLE" or (not lat_snap.is_reachable and lat_snap.status != "WARMING_UP"):
-            checks.append(AlertConditionCheck(
-                alert_type="TARGET_UNREACHABLE",
-                source=target_name,
-                is_violated=True,
-                severity="CRITICAL",
-                message=f"Latency probe target {target_name} is unreachable (100% packet loss)",
-                metric_name="is_reachable",
-                observed_value=0.0,
-                threshold_value=1.0
-            ))
-        else:
-            checks.append(AlertConditionCheck(
-                alert_type="TARGET_UNREACHABLE",
-                source=target_name,
-                is_violated=False,
-                severity="INFO",
-                message=f"Target {target_name} reachable",
-                metric_name="is_reachable",
-                observed_value=1.0 if lat_snap.is_reachable else None,
-                threshold_value=1.0
-            ))
+
+        # 4. Reachability and packet loss: see ConnectivityMonitor
 
         # 5. High Latency (Only if reachable and latency is available)
         lat_val = lat_snap.latency_avg_ms or lat_snap.latency_last_ms
@@ -287,44 +280,7 @@ class AlertService:
                     threshold_value=settings.ALERT_LATENCY_WARNING_MS
                 ))
 
-        # 6. Packet Loss (When target is tested and not 100% unreachable already reported)
-        loss_val = lat_snap.packet_loss_percent
-        if loss_val is not None and lat_snap.status in ("LIVE", "PARTIAL"):
-            if loss_val >= settings.ALERT_PACKET_LOSS_CRITICAL:
-                checks.append(AlertConditionCheck(
-                    alert_type="PACKET_LOSS_HIGH",
-                    source=target_name,
-                    is_violated=True,
-                    severity="CRITICAL",
-                    message=f"Packet loss to {target_name} is critical at {loss_val:.1f}% (threshold: {settings.ALERT_PACKET_LOSS_CRITICAL}%)",
-                    metric_name="packet_loss_percent",
-                    observed_value=loss_val,
-                    threshold_value=settings.ALERT_PACKET_LOSS_CRITICAL
-                ))
-            elif loss_val >= settings.ALERT_PACKET_LOSS_WARNING:
-                checks.append(AlertConditionCheck(
-                    alert_type="PACKET_LOSS_HIGH",
-                    source=target_name,
-                    is_violated=True,
-                    severity="WARNING",
-                    message=f"Packet loss to {target_name} is elevated at {loss_val:.1f}% (threshold: {settings.ALERT_PACKET_LOSS_WARNING}%)",
-                    metric_name="packet_loss_percent",
-                    observed_value=loss_val,
-                    threshold_value=settings.ALERT_PACKET_LOSS_WARNING
-                ))
-            else:
-                checks.append(AlertConditionCheck(
-                    alert_type="PACKET_LOSS_HIGH",
-                    source=target_name,
-                    is_violated=False,
-                    severity="INFO",
-                    message=f"Packet loss to {target_name} is normal",
-                    metric_name="packet_loss_percent",
-                    observed_value=loss_val,
-                    threshold_value=settings.ALERT_PACKET_LOSS_WARNING
-                ))
-
-        # 7. Stale Latency Telemetry
+        # 6. Stale Latency Telemetry
         if lat_snap.is_stale:
             checks.append(AlertConditionCheck(
                 alert_type="LATENCY_STALE",
@@ -353,6 +309,9 @@ class AlertService:
         try:
             for check in checks:
                 self._process_condition(db, check, now_ts, now_iso)
+            # Reachability and packet loss are judged per probe, not per tick.
+            for verdict in self._connectivity.observe(lat_snap):
+                self._apply_verdict(db, verdict, now_ts, now_iso)
             summary = alert_repo.get_active_summary(db)
             self._last_summary = summary
             return summary
@@ -380,9 +339,8 @@ class AlertService:
             v_count = self._violation_counts.get(key, 0) + 1
             self._violation_counts[key] = v_count
 
-            # Immediate threshold for connectivity/collector failures, or consecutive samples for spikes
-            # Note: TARGET_UNREACHABLE probe already runs Ping count (e.g. 4 pings); 2 consecutive ticks is enough
-            required_violations = 1 if check.alert_type in ("TARGET_UNREACHABLE", "LATENCY_STALE") else settings.ALERT_CONSECUTIVE_SAMPLES
+            # Stale data raises an alert at once; spikes need consecutive samples
+            required_violations = 1 if check.alert_type == "LATENCY_STALE" else settings.ALERT_CONSECUTIVE_SAMPLES
 
             if v_count >= required_violations:
                 if existing_alert:
@@ -421,6 +379,130 @@ class AlertService:
             if existing_alert and c_count >= settings.ALERT_RESOLVE_CONSECUTIVE_SAMPLES:
                 alert_repo.resolve_alert(db, existing_alert, now_ts, now_iso)
                 logger.info(f"Resolved alert: {check.alert_type} on {check.source}")
+
+    def _open_or_update(
+        self, db: Session, finding: Finding, now_ts: float, now_iso: str, severity: Optional[str] = None
+    ) -> None:
+        """Keeps one active alert per type and source, however often it is found."""
+        severity = severity or finding.severity
+        existing = alert_repo.get_active_alert(db, finding.alert_type, finding.source)
+        if existing:
+            alert_repo.update_active_alert(
+                db=db,
+                alert=existing,
+                observed_value=finding.observed_value,
+                severity=severity,
+                message=finding.message,
+                timestamp=now_ts,
+                timestamp_utc=now_iso,
+                threshold_value=finding.threshold_value,
+                evidence=finding.evidence,
+            )
+            return
+        alert_repo.create_alert(
+            db=db,
+            alert_type=finding.alert_type,
+            severity=severity,
+            source=finding.source,
+            message=finding.message,
+            metric_name=finding.metric_name,
+            observed_value=finding.observed_value,
+            threshold_value=finding.threshold_value,
+            timestamp=now_ts,
+            timestamp_utc=now_iso,
+            evidence=finding.evidence,
+        )
+        logger.info(f"Opened new {severity} alert: {finding.alert_type} on {finding.source}")
+
+    def _apply_verdict(self, db: Session, verdict: Verdict, now_ts: float, now_iso: str) -> None:
+        """Stores a decision that already took persistence and recovery into account."""
+        if verdict.finding is not None:
+            self._open_or_update(db, verdict.finding, now_ts, now_iso)
+            return
+        existing = alert_repo.get_active_alert(db, verdict.alert_type, verdict.source)
+        if existing:
+            alert_repo.resolve_alert(db, existing, now_ts, now_iso)
+            logger.info(f"Resolved alert: {verdict.alert_type} on {verdict.source}")
+
+    def _current_event(self, db: Session, finding: Finding, now_ts: float, now_iso: str):
+        """The active alert this finding continues, if any.
+
+        An alert last seen longer ago than the quiet period is a past event that
+        was never closed, for example because the PC was off. It is closed here so
+        the new sighting does not inherit its age.
+        """
+        existing = alert_repo.get_active_alert(db, finding.alert_type, finding.source)
+        if existing and abs(now_ts - existing.last_seen_at) > settings.THREAT_CLEAR_SECONDS:
+            alert_repo.resolve_alert(db, existing, now_ts, now_iso, keep_last_seen=True)
+            return None
+        return existing
+
+    def _may_open(self, finding: Finding, now_ts: float) -> bool:
+        """Counts new alerts per type and hour. Only sources a sender can invent are
+        limited, not this PC itself or the shared alert."""
+        if finding.source in (SEVERAL, "host"):
+            return True
+        recent = [ts for ts in self._threats_opened.get(finding.alert_type, []) if 0 <= now_ts - ts < 3600]
+        allowed = len(recent) < MAX_NEW_THREAT_ALERTS_PER_HOUR
+        self._threats_opened[finding.alert_type] = recent + [now_ts] if allowed else recent
+        return allowed
+
+    def apply_threat_report(self, report: ThreatReport, now_ts: Optional[float] = None) -> None:
+        """Opens, updates, escalates and resolves threat indicators.
+
+        An indicator resolves once it has not been seen for THREAT_CLEAR_SECONDS.
+        Time when its telemetry was missing does not count as quiet, so losing
+        packet capture cannot clear an alert by itself.
+        """
+        now_ts = now_ts if now_ts is not None else time.time()
+        now_iso = datetime.fromtimestamp(now_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        db = SessionLocal()
+        try:
+            seen = set()
+            shared: Dict[str, List[Finding]] = {}
+            current = []
+            for finding in report.findings:
+                existing = self._current_event(db, finding, now_ts, now_iso)
+                if existing is None and not self._may_open(finding, now_ts):
+                    shared.setdefault(finding.alert_type, []).append(finding)
+                else:
+                    current.append((finding, existing))
+            for findings in shared.values():
+                merged = merge(findings)
+                current.append((merged, self._current_event(db, merged, now_ts, now_iso)))
+
+            for finding, existing in current:
+                seen.add((finding.alert_type, finding.source))
+                # Whoever acknowledged the shared alert has not seen this source yet.
+                if (existing and finding.source == SEVERAL and existing.status == "ACKNOWLEDGED"
+                        and severity_rank(finding.severity) > severity_rank(existing.severity)):
+                    existing.status = "OPEN"
+                severity = finding.severity
+                lasting = existing and now_ts - existing.opened_at >= settings.THREAT_ESCALATE_SECONDS
+                if finding.escalates and lasting and severity_rank(severity) < severity_rank("WARNING"):
+                    severity = "WARNING"
+                self._open_or_update(db, finding, now_ts, now_iso, severity)
+
+            for alert in alert_repo.list_active(db, THREAT_TYPES):
+                if (alert.type, alert.source) in seen:
+                    continue
+                watched_since = report.watched_since(alert.type, alert.source)
+                if watched_since is None:
+                    if now_ts - alert.last_seen_at >= UNCHECKED_EXPIRES_SECONDS:
+                        alert.message += ". Closed unchecked: its telemetry has been missing for a day"
+                        alert_repo.resolve_alert(db, alert, now_ts, now_iso, keep_last_seen=True)
+                    continue
+                # After a clock set back the last sighting lies in the future and says
+                # nothing, so quiet time counts from when watching resumed.
+                last_seen = alert.last_seen_at if alert.last_seen_at <= now_ts else 0.0
+                if now_ts - max(last_seen, watched_since) >= settings.THREAT_CLEAR_SECONDS:
+                    alert_repo.resolve_alert(db, alert, now_ts, now_iso, keep_last_seen=True)
+                    logger.info(f"Resolved alert: {alert.type} on {alert.source}")
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def get_summary(self, db: Optional[Session] = None) -> AlertSummary:
         """Returns the current active alert summary."""

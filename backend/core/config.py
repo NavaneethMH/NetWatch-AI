@@ -22,6 +22,28 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+_NUMERIC_DETECTION_SETTINGS = (
+    "ALERT_PACKET_LOSS_WARNING", "ALERT_PACKET_LOSS_CRITICAL", "ALERT_PACKET_LOSS_CLEAR",
+    "ALERT_LOSS_WINDOW_PROBES", "ALERT_LOSS_MIN_BAD_PROBES", "ALERT_LOSS_CRITICAL_BAD_PROBES",
+    "ALERT_UNREACHABLE_PROBES",
+    "THREAT_SCAN_PORTS", "THREAT_SWEEP_HOSTS", "THREAT_NEW_CONNECTIONS", "THREAT_FAILED_CONNECTIONS",
+    "THREAT_UPLOAD_MBPS", "THREAT_DOWNLOAD_MBPS", "THREAT_ICMP_PER_SECOND", "THREAT_DNS_PER_SECOND",
+    "THREAT_SYN_PER_SECOND", "THREAT_BASELINE_FACTOR", "THREAT_MAX_PLAUSIBLE_MBPS",
+    "THREAT_CLEAR_SECONDS", "THREAT_ESCALATE_SECONDS",
+)
+
+
+def _env_number(name: str, default):
+    """Read a positive number of the default's type. Blank keeps the default."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    value = type(default)(raw)
+    if not value > 0:
+        raise ValueError(f"{name} must be greater than 0, not {raw}")
+    return value
+
+
 def _is_everyone(network: str) -> bool:
     """True for a range covering every address, however it is written."""
     try:
@@ -62,8 +84,35 @@ class Settings:
     ALERT_LATENCY_WARNING_MS: float = float(os.getenv("ALERT_LATENCY_WARNING_MS", "100.0"))
     ALERT_LATENCY_CRITICAL_MS: float = float(os.getenv("ALERT_LATENCY_CRITICAL_MS", "250.0"))
 
-    ALERT_PACKET_LOSS_WARNING: float = float(os.getenv("ALERT_PACKET_LOSS_WARNING", "5.0"))
-    ALERT_PACKET_LOSS_CRITICAL: float = float(os.getenv("ALERT_PACKET_LOSS_CRITICAL", "20.0"))
+    # Packet-loss alerts are judged over a window of probes. The health score still
+    # compares each single probe with the first two limits.
+    ALERT_PACKET_LOSS_WARNING: float = 10.0
+    ALERT_PACKET_LOSS_CRITICAL: float = 25.0
+    ALERT_PACKET_LOSS_CLEAR: float = 5.0
+    ALERT_LOSS_WINDOW_PROBES: int = 12
+    ALERT_LOSS_MIN_BAD_PROBES: int = 3
+    ALERT_LOSS_CRITICAL_BAD_PROBES: int = 4
+    # Failed probes in a row before the target counts as unreachable, and good
+    # ones in a row before it counts as back.
+    ALERT_UNREACHABLE_PROBES: int = 2
+
+    # Threat indicators. Each one is described in .env.example.
+    THREAT_DETECTION_ENABLED: bool = True
+    THREAT_SCAN_PORTS: int = 15
+    THREAT_SWEEP_HOSTS: int = 25
+    THREAT_NEW_CONNECTIONS: int = 100
+    THREAT_FAILED_CONNECTIONS: int = 20
+    THREAT_UPLOAD_MBPS: float = 20.0
+    THREAT_DOWNLOAD_MBPS: float = 100.0
+    THREAT_ICMP_PER_SECOND: float = 50.0
+    THREAT_DNS_PER_SECOND: float = 200.0
+    THREAT_SYN_PER_SECOND: float = 200.0
+    THREAT_BASELINE_FACTOR: float = 5.0
+    THREAT_MAX_PLAUSIBLE_MBPS: float = 10_000.0
+    THREAT_CLEAR_SECONDS: float = 120.0
+    THREAT_ESCALATE_SECONDS: float = 300.0
+    THREAT_WEB_PORTS: frozenset = frozenset({80, 443})
+    THREAT_IGNORE_HOSTS: frozenset = frozenset()
 
     # Consecutive sample protection
     ALERT_CONSECUTIVE_SAMPLES: int = int(os.getenv("ALERT_CONSECUTIVE_SAMPLES", "3"))
@@ -128,8 +177,17 @@ class Settings:
         self.ALERT_DISK_CRITICAL = float(os.getenv("ALERT_DISK_CRITICAL", "95.0"))
         self.ALERT_LATENCY_WARNING_MS = float(os.getenv("ALERT_LATENCY_WARNING_MS", "100.0"))
         self.ALERT_LATENCY_CRITICAL_MS = float(os.getenv("ALERT_LATENCY_CRITICAL_MS", "250.0"))
-        self.ALERT_PACKET_LOSS_WARNING = float(os.getenv("ALERT_PACKET_LOSS_WARNING", "5.0"))
-        self.ALERT_PACKET_LOSS_CRITICAL = float(os.getenv("ALERT_PACKET_LOSS_CRITICAL", "20.0"))
+        # Each default above can be overridden by an environment variable of the same name.
+        for name in _NUMERIC_DETECTION_SETTINGS:
+            setattr(self, name, _env_number(name, getattr(type(self), name)))
+        # Rules run every 5 s, so a shorter quiet period would close and reopen alerts.
+        self.THREAT_CLEAR_SECONDS = max(30.0, self.THREAT_CLEAR_SECONDS)
+        self.THREAT_DETECTION_ENABLED = _env_bool("THREAT_DETECTION_ENABLED", True)
+        ports = os.getenv("THREAT_WEB_PORTS", "").strip() or "80,443"
+        self.THREAT_WEB_PORTS = frozenset(int(p) for p in ports.split(",") if p.strip())
+        self.THREAT_IGNORE_HOSTS = frozenset(
+            h.strip() for h in os.getenv("THREAT_IGNORE_HOSTS", "").split(",") if h.strip()
+        )
 
         self.ALERT_CONSECUTIVE_SAMPLES = int(os.getenv("ALERT_CONSECUTIVE_SAMPLES", "3"))
         self.ALERT_RESOLVE_CONSECUTIVE_SAMPLES = int(os.getenv("ALERT_RESOLVE_CONSECUTIVE_SAMPLES", "2"))

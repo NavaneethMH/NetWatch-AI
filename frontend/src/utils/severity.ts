@@ -1,7 +1,6 @@
 /**
  * The one severity scale the UI shows (see .ux-profile.md). The backend emits
- * CRITICAL, WARNING and INFO; they map onto Critical, High and Low. Medium is
- * part of the scale but nothing emits it yet.
+ * CRITICAL, WARNING, MEDIUM and INFO; they map onto Critical, High, Medium and Low.
  */
 export type SeverityLevel = 'critical' | 'high' | 'medium' | 'low';
 
@@ -20,11 +19,11 @@ export const SEVERITY_RANK: Record<SeverityLevel, number> = {
   low: 3,
 };
 
-/** Backend value used when filtering by a UI level; null when the backend has none. */
-export const SEVERITY_BACKEND: Record<SeverityLevel, string | null> = {
+/** Backend value used when filtering by a UI level. */
+export const SEVERITY_BACKEND: Record<SeverityLevel, string> = {
   critical: 'CRITICAL',
   high: 'WARNING',
-  medium: null,
+  medium: 'MEDIUM',
   low: 'INFO',
 };
 

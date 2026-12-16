@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from backend.collectors.connections import RawConnectionEntry, connection_collector
 from backend.schemas.connection import ConnectionItem, ConnectionListResponse, ConnectionSummary
@@ -182,6 +182,11 @@ class ConnectionService:
             total=total,
             items=paged_items,
         )
+
+    def get_snapshot(self) -> Tuple[List[ConnectionItem], float]:
+        """All connections from the last scan, and when that scan ran."""
+        with self._lock:
+            return list(self._active_connections.values()), self._last_scan_ts
 
     def get_summary(self) -> ConnectionSummary:
         """Return the current lightweight connection summary."""

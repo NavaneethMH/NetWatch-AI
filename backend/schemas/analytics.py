@@ -114,4 +114,5 @@ class AnalyticsReport(BaseModel):
     total_alerts: int = 0
     critical_alerts: int = 0
     warning_alerts: int = 0
+    medium_alerts: int = 0
     info_alerts: int = 0
