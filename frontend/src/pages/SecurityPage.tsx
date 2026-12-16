@@ -37,6 +37,7 @@ const Setting: React.FC<{ name: string; children: React.ReactNode }> = ({ name, 
 
 export const SecurityPage: React.FC<SecurityPageProps> = ({ session, checking, onOpenAuth, onSignedOut }) => {
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
   const [everywhere, setEverywhere] = useState<EverywhereState>('idle');
   const [everywhereError, setEverywhereError] = useState('');
 
@@ -44,9 +45,21 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({ session, checking, o
 
   const handleSignOut = async () => {
     setSigningOut(true);
-    await logout();
-    setSigningOut(false);
-    onSignedOut();
+    setSignOutError('');
+    try {
+      await logout();
+      onSignedOut();
+    } catch (err) {
+      setSignOutError(
+        `You are still signed in. ${
+          err instanceof AuthError
+            ? err.message
+            : "Can't reach the backend. Check that it is running, then try again."
+        }`
+      );
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   const handleSignOutEverywhere = async () => {
@@ -119,6 +132,14 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({ session, checking, o
                 </dd>
               </div>
             </dl>
+            <div aria-live="polite">
+              {signOutError && (
+                <div className="noc-notice tone-critical" style={{ marginTop: '12px' }}>
+                  <AlertCircle size={14} aria-hidden="true" />
+                  <span>{signOutError}</span>
+                </div>
+              )}
+            </div>
             <div className="noc-sec-actions">
               <button type="button" className="noc-btn-secondary" onClick={handleSignOut} disabled={signingOut}>
                 <LogOut size={13} aria-hidden="true" />
@@ -212,7 +233,8 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({ session, checking, o
           </Setting>
           <Setting name="NETWATCH_LOGIN_MAX_ATTEMPTS">
             Wrong keys allowed from one address before it is locked out for{' '}
-            <code>NETWATCH_LOGIN_LOCKOUT_SECONDS</code> (default 5 attempts, 15 minutes).
+            <code>NETWATCH_LOGIN_LOCKOUT_SECONDS</code> (default 5 attempts, 15 minutes). Browsers that
+            have signed in before are counted separately.
           </Setting>
           <Setting name="NETWATCH_HOST">
             Keep <code>127.0.0.1</code>. Other devices on your network open the dashboard through the

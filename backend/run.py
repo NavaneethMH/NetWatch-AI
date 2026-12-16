@@ -37,6 +37,10 @@ def main() -> None:
         port=int(os.getenv("NETWATCH_PORT", "8000")),
         # Single-worker is a hard requirement for the in-process state backend.
         workers=1,
+        # Uvicorn resolves the real client address from X-Forwarded-For, reading
+        # from the right and only through proxies listed here.
+        proxy_headers=True,
+        forwarded_allow_ips=settings.TRUSTED_PROXIES,
         **tls_kwargs,
     )
 

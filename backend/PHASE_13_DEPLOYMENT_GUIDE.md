@@ -140,7 +140,7 @@ Environment="CORS_ORIGINS=https://netwatch.yourdomain.com"
 Environment="DEVICE_SCAN_COOLDOWN_SECONDS=60"
 Environment="WS_MAX_CLIENTS=20"
 Environment="PYTHONPATH=."
-ExecStart=/opt/netwatch/venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1
+ExecStart=/opt/netwatch/venv/bin/python -m backend.run
 Restart=always
 RestartSec=5
 StandardOutput=append:/var/log/netwatch/netwatch.log
@@ -173,7 +173,7 @@ sudo systemctl status netwatch
 2. Run PowerShell as Administrator:
    ```powershell
    # Install service
-   nssm install NetWatchAI "C:\Users\navan\OneDrive\Desktop\NetWatch AI\venv\Scripts\python.exe" "-m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1"
+   nssm install NetWatchAI "C:\Users\navan\OneDrive\Desktop\NetWatch AI\venv\Scripts\python.exe" "-m backend.run"
    
    # Set working directory
    nssm set NetWatchAI AppDirectory "C:\Users\navan\OneDrive\Desktop\NetWatch AI"
@@ -228,6 +228,11 @@ server {
         root /opt/netwatch/frontend/dist;
         index index.html;
         try_files $uri $uri/ /index.html;
+
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
     }
 
     # API Proxy
@@ -250,11 +255,14 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
     }
 }
 ```
+
+NetWatch limits sign-ins and requests by client address, which it takes from the last `X-Forwarded-For` entry that a trusted proxy added. Nginx on the same machine works as shown. If nginx runs elsewhere, set `NETWATCH_TRUSTED_PROXIES` to its address; otherwise all its users share one lockout. List only proxies, never a range that includes users' devices. The setting is applied by `python -m backend.run`; the `uvicorn` command does not read it.
 
 ---
 

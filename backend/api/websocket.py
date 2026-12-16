@@ -1,12 +1,18 @@
 """WebSocket Telemetry Endpoint (Phase 5)"""
+from typing import Optional
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from backend.core.config import settings
 from backend.core.security import (
     SESSION_COOKIE_NAME,
+    AccessGrant,
+    _get_client_ip,
+    check_rate_limit,
     consume_ws_ticket,
+    grant_for_key,
+    grant_for_session,
     origin_is_allowed,
     validate_header_key,
-    verify_session_token,
 )
 from backend.services.broadcaster import broadcaster
 from backend.services.system_service import system_service
@@ -21,8 +27,11 @@ logger = logging.getLogger("netwatch.ws")
 router = APIRouter()
 
 
-def _validate_ws_auth(websocket: WebSocket) -> bool:
-    """Authorize a WebSocket handshake. Fail-closed.
+def _authorize_handshake(websocket: WebSocket) -> Optional[AccessGrant]:
+    """Authorize a WebSocket handshake. Fail-closed: None means refused.
+
+    The returned grant stays with the connection so access can be re-checked
+    while it is open.
 
     Accepted credentials, in order:
     1. A single-use ticket from ``POST /api/auth/ws-ticket`` (``?ticket=...``).
@@ -38,7 +47,7 @@ def _validate_ws_auth(websocket: WebSocket) -> bool:
     """
     if not settings.API_KEY.strip():
         logger.error("WebSocket connection rejected: NETWATCH_API_KEY is not configured.")
-        return False
+        return None
 
     # Browsers attach Origin to every WebSocket handshake but do not apply CORS
     # to it, so a foreign page could otherwise ride the user's session cookie
@@ -47,23 +56,30 @@ def _validate_ws_auth(websocket: WebSocket) -> bool:
     origin = websocket.headers.get("origin")
     if origin and not origin_is_allowed(origin):
         logger.warning("WebSocket connection rejected: origin %r is not allowed.", origin)
-        return False
+        return None
 
     ticket = websocket.query_params.get("ticket")
     if ticket:
-        if consume_ws_ticket(ticket):
-            return True
-        logger.warning("WebSocket connection rejected: invalid or expired ticket.")
-        return False
+        grant = consume_ws_ticket(ticket)
+        if grant is None:
+            logger.warning("WebSocket connection rejected: invalid or expired ticket.")
+        return grant
 
-    if verify_session_token(websocket.cookies.get(SESSION_COOKIE_NAME)):
-        return True
+    grant = grant_for_session(websocket.cookies.get(SESSION_COOKIE_NAME))
+    if grant is not None:
+        return grant
 
-    if validate_header_key(websocket.headers.get("x-netwatch-key")):
-        return True
+    header_key = websocket.headers.get("x-netwatch-key")
+    if header_key is not None:
+        # The HTTP middleware does not see WebSockets, so limit key guesses here.
+        if not check_rate_limit(_get_client_ip(websocket)):
+            logger.warning("WebSocket connection rejected: rate limit exceeded.")
+            return None
+        if validate_header_key(header_key):
+            return grant_for_key()
 
     logger.warning("WebSocket connection rejected: missing or invalid credentials.")
-    return False
+    return None
 
 
 @router.websocket("/ws/telemetry")
@@ -71,13 +87,15 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
     """Real-time live telemetry stream.
 
     Requires a valid session cookie, a single-use ticket, or the operator header
-    before the connection is accepted.
+    before the connection is accepted. The stream closes with code 1008 once that
+    access ends: on sign-out, on "sign out everywhere", or when the session expires.
     """
-    if not _validate_ws_auth(websocket):
+    grant = _authorize_handshake(websocket)
+    if grant is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
         return
 
-    accepted = await broadcaster.connect(websocket)
+    accepted = await broadcaster.connect(websocket, grant.is_active)
     if not accepted:
         return
 
@@ -103,7 +121,9 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
                 "health_score": health_score.model_dump(),
                 "alerts_summary": alert_summary.model_dump()
             }
-        await websocket.send_json(snapshot_payload)
+        # Building the snapshot can take a moment; do not send it after a sign-out.
+        if broadcaster.is_registered(websocket):
+            await websocket.send_json(snapshot_payload)
     except Exception as e:
         logger.warning(f"Failed to send initial telemetry snapshot: {e}")
 
@@ -111,10 +131,13 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
         while True:
             # Keep connection open; receive client pings/messages if sent
             data = await websocket.receive_text()
+            if not await broadcaster.revalidate(websocket):
+                break
             if data == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
-        broadcaster.disconnect(websocket)
+        pass
     except Exception as e:
         logger.info(f"WebSocket closed: {e}")
+    finally:
         broadcaster.disconnect(websocket)

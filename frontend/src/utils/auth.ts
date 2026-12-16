@@ -109,15 +109,17 @@ export async function checkKey(key: string): Promise<SessionStatus> {
   return sessionStatusFrom(await res.json());
 }
 
-/** Clear the server-side session cookie (best effort). */
+/**
+ * End this browser's session on the server. Throws when that did not happen:
+ * the session is then still usable, so the UI must not claim otherwise.
+ */
 export async function logout(): Promise<void> {
-  try {
-    await fetch(apiUrl(SESSION_ENDPOINT), {
-      method: 'DELETE',
-      credentials: 'include',
-    });
-  } catch {
-    // Best effort: the local UI still treats the session as closed.
+  const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new AuthError(await readDetail(res), res.status);
   }
 }
 
