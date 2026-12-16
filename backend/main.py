@@ -148,6 +148,14 @@ def warn_about_weak_configuration() -> None:
             'python -c "import secrets; print(secrets.token_urlsafe(32))"',
             _MIN_KEY_LENGTH,
         )
+    if not settings.ALERT_PACKET_LOSS_CLEAR < settings.ALERT_PACKET_LOSS_WARNING <= settings.ALERT_PACKET_LOSS_CRITICAL:
+        logger.warning(
+            "Packet-loss limits should rise from clear (%g%%) to warning (%g%%) to critical (%g%%). "
+            "Values copied from an older .env.example (5 and 20) make alerts open and close repeatedly; "
+            "the current defaults are 5, 10 and 25.",
+            settings.ALERT_PACKET_LOSS_CLEAR, settings.ALERT_PACKET_LOSS_WARNING,
+            settings.ALERT_PACKET_LOSS_CRITICAL,
+        )
     if os.getenv("NETWATCH_TRUST_PROXY", "").lower() in {"1", "true", "yes"} and not os.getenv(
         "NETWATCH_TRUSTED_PROXIES"
     ):

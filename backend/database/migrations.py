@@ -26,6 +26,14 @@ def run_migrations(db_path: Optional[str] = None) -> None:
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
     try:
+        # Migration: alerts gained an optional evidence column. Existing rows keep NULL.
+        cur.execute("PRAGMA table_info(alerts)")
+        alert_cols = [row[1] for row in cur.fetchall()]
+        if alert_cols and "evidence" not in alert_cols:
+            cur.execute("ALTER TABLE alerts ADD COLUMN evidence TEXT")
+            conn.commit()
+            logger.info("Added evidence column to alerts.")
+
         # 1. Check if protocol_metrics table exists
         cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='protocol_metrics'")
         if not cur.fetchone():

@@ -13,7 +13,8 @@ NetWatch AI is a production-conscious, low-overhead network monitoring system en
 - **Real Active Connection Inspector:** Dynamic socket state mapping (TCP/UDP, IPv4/IPv6, process names, PIDs) using host socket tables without remote port scanning.
 - **LAN Device Discovery:** Zero-privilege ARP table inspection and targeted subnet ICMP sweeping with MAC deduplication.
 - **Packet & Protocol Analytics:** Lightweight Layer-3/4 packet metadata inspection (TCP, UDP, ICMP, DNS subsets) using Scapy (Npcap-supported) without storing payload contents.
-- **Alert State Machine & Health Scoring:** Deterministic severity levels (`INFO`, `WARNING`, `CRITICAL`), deduplication windows, and composite network health calculations.
+- **Alert State Machine & Health Scoring:** Deterministic severity levels (`INFO`, `MEDIUM`, `WARNING`, `CRITICAL`), deduplication, and composite network health calculations.
+- **Threat Indicators:** Rules that flag port scans, network sweeps, connection bursts and failures, unusual traffic, and SYN floods, each with evidence and the harmless causes to rule out. They mark patterns to check, not confirmed attacks.
 - **Autonomous SQLite WAL Persistence:** High-performance write-ahead logging with bounded retention and fast recovery.
 - **Production-Hardened Security:** Fail-closed operator key authentication in every environment, HttpOnly session cookies, single-use WebSocket tickets, authenticated telemetry stream, per-client rate limiting, CSRF origin checks on operator actions, single-worker PID locks, and strict CORS.
 

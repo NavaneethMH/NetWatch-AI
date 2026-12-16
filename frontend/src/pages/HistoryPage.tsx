@@ -622,6 +622,7 @@ export const HistoryPage: React.FC = () => {
                   <StatKPI label="Total alerts" value={`${report.total_alerts}`} />
                   <StatKPI label="Critical" value={`${report.critical_alerts}`} color="var(--sev-critical)" />
                   <StatKPI label="High" value={`${report.warning_alerts}`} color="var(--sev-high)" />
+                  <StatKPI label="Medium" value={`${report.medium_alerts}`} color="var(--sev-medium)" />
                   <StatKPI label="Low" value={`${report.info_alerts}`} color="var(--sev-low)" />
                 </div>
               </div>
