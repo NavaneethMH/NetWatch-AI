@@ -1,4 +1,5 @@
 """NetWatch AI Core Configuration"""
+import ipaddress
 import os
 from pathlib import Path
 
@@ -19,6 +20,14 @@ def _env_bool(name: str, default: bool) -> bool:
     if raw is None or not raw.strip():
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_everyone(network: str) -> bool:
+    """True for a range covering every address, however it is written."""
+    try:
+        return ipaddress.ip_network(network, strict=False).prefixlen == 0
+    except ValueError:
+        return False
 
 
 class Settings:
@@ -103,6 +112,8 @@ class Settings:
         "http://127.0.0.1:8000",
     ]
     WS_MAX_CLIENTS: int = 20
+    # Proxies whose X-Forwarded-For entries are believed (addresses or networks).
+    TRUSTED_PROXIES: list = ["127.0.0.1"]
 
     def __init__(self):
         self.PING_TARGET = os.getenv("PING_TARGET", "1.1.1.1")
@@ -170,5 +181,13 @@ class Settings:
             ]
 
         self.WS_MAX_CLIENTS = int(os.getenv("WS_MAX_CLIENTS", "20"))
+
+        # "*" and "/0" are dropped: trusting everyone means believing whatever address
+        # a client claims, which defeats the sign-in lockout and rate limit.
+        proxies_raw = os.getenv("NETWATCH_TRUSTED_PROXIES") or os.getenv("FORWARDED_ALLOW_IPS", "")
+        proxies = [proxy.strip() for proxy in proxies_raw.split(",")]
+        self.TRUSTED_PROXIES = [
+            p for p in proxies if p and p != "*" and not _is_everyone(p)
+        ] or ["127.0.0.1"]
 
 settings = Settings()

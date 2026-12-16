@@ -355,9 +355,9 @@ def test_ws_ticket_expires(monkeypatch):
     monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
     # A negative TTL mints an already-expired ticket without sleeping.
     monkeypatch.setattr(security, "WS_TICKET_TTL_SECONDS", -1)
-    ticket, _ = security.issue_ws_ticket()
+    ticket, _ = security.issue_ws_ticket(security.grant_for_key())
 
-    assert security.consume_ws_ticket(ticket) is False
+    assert security.consume_ws_ticket(ticket) is None
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(f"/ws/telemetry?ticket={ticket}") as ws:
             ws.receive_text()

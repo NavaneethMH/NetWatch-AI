@@ -10,10 +10,9 @@ import sys
 
 from backend.core.config import settings
 from backend.core.security import (
-    _get_client_ip,
     build_auth_denied_response,
-    check_rate_limit,
     request_is_authenticated,
+    request_within_rate_limit,
 )
 from backend.api.auth import router as auth_router
 from backend.api.health import router as health_router
@@ -136,6 +135,29 @@ def check_single_worker_environment():
     except Exception as e:
         logger.warning(f"Could not write PID file: {e}")
 
+_MIN_KEY_LENGTH = 20
+
+
+def warn_about_weak_configuration() -> None:
+    """Log settings that weaken sign-in protection. Never logs the key itself."""
+    key = settings.API_KEY.strip()
+    if key and len(key) < _MIN_KEY_LENGTH:
+        logger.warning(
+            "NETWATCH_API_KEY is shorter than %d characters. Keys sent as X-NetWatch-Key are "
+            "limited only by the request rate, so a short key can be guessed. Generate one with: "
+            'python -c "import secrets; print(secrets.token_urlsafe(32))"',
+            _MIN_KEY_LENGTH,
+        )
+    if os.getenv("NETWATCH_TRUST_PROXY", "").lower() in {"1", "true", "yes"} and not os.getenv(
+        "NETWATCH_TRUSTED_PROXIES"
+    ):
+        logger.warning(
+            "NETWATCH_TRUST_PROXY no longer affects client addresses. If your proxy does not "
+            "run on this machine, list its address in NETWATCH_TRUSTED_PROXIES; otherwise its "
+            "users share one sign-in lockout."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Fail-closed security check: refuse to boot in production without a key.
@@ -149,6 +171,8 @@ async def lifespan(app: FastAPI):
             "NETWATCH_API_KEY is not configured. All API requests will be denied (403). "
             "Set NETWATCH_API_KEY to enable access."
         )
+
+    warn_about_weak_configuration()
 
     # Enforce single worker check with stale PID protection
     check_single_worker_environment()
@@ -239,9 +263,8 @@ async def auth_middleware(request: Request, call_next):
     if path.startswith("/ws/"):
         return await call_next(request)
 
-    # Rate limit every authenticated request (per client IP).
-    client_ip = _get_client_ip(request)
-    if not check_rate_limit(client_ip):
+    # Rate limit every request, per session when there is one, else per client IP.
+    if not request_within_rate_limit(request):
         return build_auth_denied_response(
             "Rate limit exceeded. Try again later.",
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -278,6 +301,23 @@ async def auth_middleware(request: Request, call_next):
                 )
 
     return await call_next(request)
+
+
+# Registered after the auth middleware so it also covers refused requests.
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Stop browsers from sniffing, framing, caching, or running API responses."""
+    response = await call_next(request)
+    # The docs page loads its own scripts and styles, so only framing is blocked.
+    policy = "frame-ancestors 'none'"
+    if not _is_docs_path(request.url.path):
+        policy = f"default-src 'none'; {policy}"
+        response.headers.setdefault("Cache-Control", "no-store")
+    response.headers.setdefault("Content-Security-Policy", policy)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 
 # Mount API routers
@@ -318,5 +358,7 @@ if __name__ == "__main__":
         # Auto-reload is a development convenience only; never in production.
         reload=is_dev,
         workers=1,
+        proxy_headers=True,
+        forwarded_allow_ips=settings.TRUSTED_PROXIES,
         **tls_kwargs,
     )

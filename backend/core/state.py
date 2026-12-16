@@ -54,7 +54,7 @@ class InMemoryState:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._rate: dict[str, list[float]] = {}
-        self._tickets: dict[str, float] = {}
+        self._tickets: dict[str, tuple[float, str]] = {}
         self._sessions: dict[str, float] = {}
         self._login_failures: dict[str, list[float]] = {}
         self._totp_steps: dict[int, float] = {}
@@ -80,20 +80,22 @@ class InMemoryState:
             return True
 
     # ── WebSocket tickets ────────────────────────────────────────────────────
-    def issue_ticket(self, ticket: str, ttl_seconds: int) -> None:
+    def issue_ticket(self, ticket: str, ttl_seconds: int, grant: str) -> None:
+        """Store a ticket with the serialized grant its holder will receive."""
         now = time.time()
         with self._lock:
-            expired = [t for t, exp in self._tickets.items() if exp <= now]
+            expired = [t for t, (exp, _) in self._tickets.items() if exp <= now]
             for t in expired:
                 self._tickets.pop(t, None)
-            _prune_oldest(self._tickets, _TICKET_MAX, lambda exp: exp)
-            self._tickets[ticket] = now + ttl_seconds
+            _prune_oldest(self._tickets, _TICKET_MAX, lambda entry: entry[0])
+            self._tickets[ticket] = (now + ttl_seconds, grant)
 
-    def consume_ticket(self, ticket: str) -> bool:
+    def consume_ticket(self, ticket: str) -> Optional[str]:
+        """Return the ticket's grant once, or None if unknown, used, or expired."""
         now = time.time()
         with self._lock:
-            expires_at = self._tickets.pop(ticket, None)
-            return expires_at is not None and now <= expires_at
+            expires_at, grant = self._tickets.pop(ticket, (0.0, None))
+            return grant if now <= expires_at else None
 
     # ── session revocation ───────────────────────────────────────────────────
     def register_session(self, nonce: str, ttl_seconds: int) -> None:
@@ -239,19 +241,19 @@ class RedisState:
         return bool(allowed)
 
     # ── WebSocket tickets ────────────────────────────────────────────────────
-    def issue_ticket(self, ticket: str, ttl_seconds: int) -> None:
-        self._r.set(f"nw:ticket:{ticket}", "1", ex=max(1, int(ttl_seconds)))
+    def issue_ticket(self, ticket: str, ttl_seconds: int, grant: str) -> None:
+        self._r.set(f"nw:ticket:{ticket}", grant, ex=max(1, int(ttl_seconds)))
 
-    def consume_ticket(self, ticket: str) -> bool:
+    def consume_ticket(self, ticket: str) -> Optional[str]:
         key = f"nw:ticket:{ticket}"
         try:
-            return bool(self._r.getdel(key))
+            return self._r.getdel(key)
         except AttributeError:  # redis-py < 4.0
             pipe = self._r.pipeline()
             pipe.get(key)
             pipe.delete(key)
             value, _ = pipe.execute()
-            return bool(value)
+            return value
 
     # ── session revocation ───────────────────────────────────────────────────
     def register_session(self, nonce: str, ttl_seconds: int) -> None:

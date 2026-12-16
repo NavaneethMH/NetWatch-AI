@@ -11,13 +11,17 @@ Security model:
 - When ``NETWATCH_TOTP_SECRET`` is configured, browser logins must also present a
   valid RFC 6238 one-time code, and each code is accepted only once.
   Header-key automation is unaffected.
-- Repeated failed logins from one client IP trigger a temporary lockout.
+- Repeated failed logins trigger a temporary lockout. A browser that has signed in
+  before holds a signed device cookie and is counted on its own, so failures by
+  others on the same IP cannot lock it out. Everyone else is counted by IP.
 - Sessions are tracked server-side by nonce, so logout revokes the exact session
-  and ``POST /api/auth/logout-all`` invalidates every outstanding session.
+  and ``POST /api/auth/logout-all`` invalidates every outstanding session. Both
+  also close the live WebSockets that depended on those sessions.
 - WebSocket clients obtain a short-lived, single-use ticket (or rely on the
   session cookie on same-origin handshakes). The operator key is never placed in
   a URL, so it cannot leak through proxy/access logs or browser history.
 """
+import threading
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -25,26 +29,37 @@ from pydantic import BaseModel, Field
 
 from backend.core.config import settings
 from backend.core.security import (
+    IPV6_NETWORK_FACTOR,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
-    _check_rate_limit,
     _get_client_ip,
     _header_key_is_valid,
     auth_method,
     clear_session_cookie,
     create_session_token,
+    grant_for_key,
+    grant_for_session,
+    ipv6_network,
     issue_ws_ticket,
+    known_device_id,
+    request_within_rate_limit,
     revoke_all_sessions,
     revoke_session_token,
+    set_device_cookie,
     set_session_cookie,
 )
 from backend.core.state import state
 from backend.core.totp import match_totp_step
+from backend.services.broadcaster import broadcaster
 
 router = APIRouter()
 
 _RATE_LIMIT_HEADERS = {"Retry-After": "60"}
 _GLOBAL_LOGIN_IDENTITY = "__global__"
+
+# Checking the limit and recording the failure must not interleave, or parallel
+# guesses could all pass the check before any of them is counted.
+_login_lock = threading.Lock()
 
 
 class SessionLoginRequest(BaseModel):
@@ -54,7 +69,7 @@ class SessionLoginRequest(BaseModel):
 
 
 def _enforce_rate_limit(request: Request) -> None:
-    if not _check_rate_limit(_get_client_ip(request)):
+    if not request_within_rate_limit(request):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Try again later.",
@@ -83,25 +98,41 @@ def _lockout_window() -> int:
     return max(1, int(settings.LOGIN_LOCKOUT_SECONDS))
 
 
-def _locked_retry_after(identity: str) -> int:
-    """Return seconds until unlock, or 0 when not locked."""
+def _device_identity(device_id: str) -> str:
+    return f"device:{device_id}"
+
+
+def _login_limits(request: Request, device_id: Optional[str]) -> dict[str, int]:
+    """The failure counters this attempt is held to, with each one's limit.
+
+    A device cookie is only issued after a successful sign-in and cannot be
+    forged, so a guesser always lands in the shared counters below it.
+    """
+    per_client = int(settings.LOGIN_MAX_ATTEMPTS)
+    if device_id is not None:
+        limits = {_device_identity(device_id): per_client}
+    else:
+        client_ip = _get_client_ip(request)
+        limits = {
+            f"ip:{client_ip}": per_client,
+            _GLOBAL_LOGIN_IDENTITY: int(settings.LOGIN_GLOBAL_MAX_ATTEMPTS),
+        }
+        network = ipv6_network(client_ip)
+        if network:
+            limits[f"net:{network}"] = per_client * IPV6_NETWORK_FACTOR
+    return {identity: limit for identity, limit in limits.items() if limit > 0}
+
+
+def _assert_not_locked(limits: dict[str, int]) -> None:
     window = _lockout_window()
-    max_attempts = int(settings.LOGIN_MAX_ATTEMPTS)
-    if max_attempts > 0:
-        count = state.login_failure_count(identity, window)
-        if count >= max_attempts:
-            return max(1, state.login_lockout_remaining(identity, window))
-
-    global_max = int(settings.LOGIN_GLOBAL_MAX_ATTEMPTS)
-    if global_max > 0:
-        count = state.login_failure_count(_GLOBAL_LOGIN_IDENTITY, window)
-        if count >= global_max:
-            return max(1, state.login_lockout_remaining(_GLOBAL_LOGIN_IDENTITY, window))
-    return 0
-
-
-def _assert_not_locked(identity: str) -> None:
-    retry_after = _locked_retry_after(identity)
+    retry_after = max(
+        (
+            max(1, state.login_lockout_remaining(identity, window))
+            for identity, limit in limits.items()
+            if state.login_failure_count(identity, window) >= limit
+        ),
+        default=0,
+    )
     if retry_after > 0:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -110,17 +141,9 @@ def _assert_not_locked(identity: str) -> None:
         )
 
 
-def _record_login_failure(identity: str) -> None:
-    window = _lockout_window()
-    if int(settings.LOGIN_MAX_ATTEMPTS) > 0:
-        state.register_login_failure(identity, window)
-    if int(settings.LOGIN_GLOBAL_MAX_ATTEMPTS) > 0:
-        state.register_login_failure(_GLOBAL_LOGIN_IDENTITY, window)
-
-
-def _clear_login_failures(identity: str) -> None:
-    state.clear_login_failures(identity)
-    state.clear_login_failures(_GLOBAL_LOGIN_IDENTITY)
+def _record_login_failure(limits: dict[str, int]) -> None:
+    for identity in limits:
+        state.register_login_failure(identity, _lockout_window())
 
 
 # A code is valid for its own 30 s step plus one step of skew either side, so a
@@ -151,19 +174,26 @@ def create_session(
     _require_configured_key()
     _enforce_rate_limit(request)
 
-    identity = _get_client_ip(request)
-    _assert_not_locked(identity)
-
-    if not _credentials_valid(payload.api_key, payload.totp_code):
-        _record_login_failure(identity)
+    device_id = known_device_id(request)
+    limits = _login_limits(request, device_id)
+    with _login_lock:
+        _assert_not_locked(limits)
+        valid = _credentials_valid(payload.api_key, payload.totp_code)
+        if not valid:
+            _record_login_failure(limits)
+    if not valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication failed: invalid operator key or one-time code.",
         )
 
-    _clear_login_failures(identity)
+    # Only this browser's own counter is cleared. Clearing a shared one would
+    # hand a guesser on the same IP fresh attempts whenever someone signs in.
+    if device_id is not None:
+        state.clear_login_failures(_device_identity(device_id))
     token, _ttl = create_session_token()
     set_session_cookie(response, token, request)
+    set_device_cookie(response, device_id, request)
     return _session_payload("cookie")
 
 
@@ -197,22 +227,32 @@ def get_session(request: Request) -> dict:
 
 @router.delete("/auth/session")
 def delete_session(request: Request, response: Response) -> dict:
-    """Revoke the presented session and clear the cookie.
+    """Revoke the presented session, close its live streams, and clear the cookie.
 
-    Always succeeds, even if already logged out, so a stale cookie cannot wedge
-    the UI.
+    Succeeds even if already logged out, so a stale cookie cannot wedge the UI.
+    Only requests without a live session are rate limited: refusing a real
+    sign-out would leave the session usable.
     """
-    _enforce_rate_limit(request)
-    revoke_session_token(request.cookies.get(SESSION_COOKIE_NAME))
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if grant_for_session(token) is not None and revoke_session_token(token):
+        broadcaster.close_revoked()
+    else:
+        _enforce_rate_limit(request)
     clear_session_cookie(response, request)
     return {"authenticated": False}
 
 
 @router.post("/auth/logout-all")
 def logout_all(request: Request, response: Response) -> dict:
-    """Invalidate every outstanding session (all browsers/devices)."""
+    """Invalidate every outstanding session and live stream (all browsers/devices).
+
+    Streams opened with the operator key are closed too, but the key stays valid,
+    so automation can reconnect. Rotate the key to revoke it.
+    """
     _require_configured_key()
-    _enforce_rate_limit(request)
+    # As above, a signed-in operator is never refused for making many requests.
+    if grant_for_session(request.cookies.get(SESSION_COOKIE_NAME)) is None:
+        _enforce_rate_limit(request)
 
     if auth_method(request) is None:
         raise HTTPException(
@@ -221,6 +261,7 @@ def logout_all(request: Request, response: Response) -> dict:
         )
 
     generation = revoke_all_sessions()
+    broadcaster.close_revoked()
     clear_session_cookie(response, request)
     return {"authenticated": False, "sessions_revoked": True, "generation": generation}
 
@@ -231,13 +272,17 @@ def create_ws_ticket(request: Request) -> dict:
     _require_configured_key()
     _enforce_rate_limit(request)
 
-    if auth_method(request) is None:
+    # Prefer the session, as auth_method does, so the stream ends with it.
+    grant = grant_for_session(request.cookies.get(SESSION_COOKIE_NAME))
+    if grant is None and _header_key_is_valid(request.headers.get("X-NetWatch-Key")):
+        grant = grant_for_key()
+    if grant is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required: missing or invalid credentials.",
         )
 
-    ticket, ttl = issue_ws_ticket()
+    ticket, ttl = issue_ws_ticket(grant)
     return {"ticket": ticket, "expires_in": ttl}
 
 

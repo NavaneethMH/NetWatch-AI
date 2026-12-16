@@ -16,6 +16,10 @@ from fastapi import WebSocket
 from backend.services.broadcaster import TelemetryBroadcaster
 
 
+def authorized() -> bool:
+    return True
+
+
 @pytest.mark.anyio
 async def test_websocket_capacity_enforcement():
     """Verify that TelemetryBroadcaster strictly limits connections to max_clients (e.g. 5)."""
@@ -24,7 +28,7 @@ async def test_websocket_capacity_enforcement():
 
     # Connect 5 clients
     for ws in sockets:
-        accepted = await broadcaster.connect(ws)
+        accepted = await broadcaster.connect(ws, authorized)
         assert accepted is True
         ws.accept.assert_called_once()
 
@@ -32,7 +36,7 @@ async def test_websocket_capacity_enforcement():
 
     # 6th client attempt must be rejected with code 4003
     excess_ws = AsyncMock(spec=WebSocket)
-    accepted = await broadcaster.connect(excess_ws)
+    accepted = await broadcaster.connect(excess_ws, authorized)
     assert accepted is False
     excess_ws.close.assert_called_once_with(code=4003, reason="Maximum connections exceeded")
     assert len(broadcaster._active_connections) == 5
@@ -43,7 +47,7 @@ async def test_websocket_capacity_enforcement():
 
     # Now a new client can connect
     new_ws = AsyncMock(spec=WebSocket)
-    accepted = await broadcaster.connect(new_ws)
+    accepted = await broadcaster.connect(new_ws, authorized)
     assert accepted is True
     assert len(broadcaster._active_connections) == 5
 
@@ -57,7 +61,7 @@ async def test_websocket_concurrent_connection_attempts():
     # Attempt 25 simultaneous connections
     candidates = [AsyncMock(spec=WebSocket) for _ in range(25)]
 
-    results = await asyncio.gather(*(broadcaster.connect(ws) for ws in candidates))
+    results = await asyncio.gather(*(broadcaster.connect(ws, authorized) for ws in candidates))
     
     accepted_count = sum(1 for r in results if r is True)
     rejected_count = sum(1 for r in results if r is False)
@@ -87,8 +91,8 @@ async def test_websocket_slow_client_eviction_preserved():
         await asyncio.sleep(2.0)
     stalled_ws.send_text = slow_send
 
-    await broadcaster.connect(healthy_ws)
-    await broadcaster.connect(stalled_ws)
+    await broadcaster.connect(healthy_ws, authorized)
+    await broadcaster.connect(stalled_ws, authorized)
     assert len(broadcaster._active_connections) == 2
 
     # Broadcast
@@ -111,7 +115,7 @@ async def test_websocket_repeated_cycles_no_leak():
     ws = AsyncMock(spec=WebSocket)
 
     for _ in range(50):
-        ok = await broadcaster.connect(ws)
+        ok = await broadcaster.connect(ws, authorized)
         assert ok is True
         assert len(broadcaster._active_connections) == 1
         broadcaster.disconnect(ws)
@@ -120,7 +124,7 @@ async def test_websocket_repeated_cycles_no_leak():
     # Ensure capacity remains fully intact
     sockets = [AsyncMock(spec=WebSocket) for _ in range(3)]
     for s in sockets:
-        assert (await broadcaster.connect(s)) is True
+        assert (await broadcaster.connect(s, authorized)) is True
     assert len(broadcaster._active_connections) == 3
 
 
@@ -132,7 +136,7 @@ async def test_websocket_setup_exception_does_not_leak_capacity():
     failing_ws.accept.side_effect = RuntimeError("Handshake aborted by client")
 
     with pytest.raises(RuntimeError):
-        await broadcaster.connect(failing_ws)
+        await broadcaster.connect(failing_ws, authorized)
 
     # Slot must not be occupied
     assert failing_ws not in broadcaster._active_connections
@@ -141,7 +145,7 @@ async def test_websocket_setup_exception_does_not_leak_capacity():
     # Normal connections still succeed up to full capacity
     ws1 = AsyncMock(spec=WebSocket)
     ws2 = AsyncMock(spec=WebSocket)
-    assert (await broadcaster.connect(ws1)) is True
-    assert (await broadcaster.connect(ws2)) is True
+    assert (await broadcaster.connect(ws1, authorized)) is True
+    assert (await broadcaster.connect(ws2, authorized)) is True
     assert len(broadcaster._active_connections) == 2
 

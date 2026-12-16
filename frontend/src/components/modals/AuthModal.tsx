@@ -126,7 +126,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
   const handleLogout = async () => {
     setStatus('WORKING');
     setMessage('Signing out…');
-    await logout();
+    try {
+      await logout();
+    } catch (err) {
+      setStatus('INVALID');
+      setMessage(`You are still signed in. ${describeError(err)}`);
+      return;
+    }
     setSessionActive(false);
     setStatus('IDLE');
     setMessage('');

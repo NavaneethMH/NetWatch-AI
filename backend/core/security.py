@@ -26,10 +26,12 @@ Security Model:
    the shared state backend (``backend.core.state``): in-process by default, or
    Redis when ``NETWATCH_REDIS_URL`` is configured.
 """
+from dataclasses import asdict, dataclass
 from typing import Optional, Tuple
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -38,6 +40,7 @@ import time
 
 from fastapi import Header, HTTPException, status, Request
 from fastapi.responses import JSONResponse
+from starlette.requests import HTTPConnection
 
 from backend.core.config import settings
 from backend.core.state import state
@@ -48,8 +51,8 @@ logger = logging.getLogger("netwatch.security")
 RATE_LIMIT_MAX = int(os.getenv("NETWATCH_RATE_LIMIT_MAX", "120"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("NETWATCH_RATE_LIMIT_WINDOW", "60"))
 
-# Only trust proxy headers when explicitly enabled. Otherwise a client can spoof
-# X-Forwarded-For to bypass rate limiting by rotating fake IPs.
+# Honors X-Forwarded-Proto for the Secure cookie flag. Client addresses are not
+# affected: see ``_get_client_ip``.
 _TRUST_PROXY_HEADERS = os.getenv("NETWATCH_TRUST_PROXY", "").lower() in {"1", "true", "yes"}
 
 # ─── Session cookie configuration ────────────────────────────────────────────
@@ -63,32 +66,77 @@ if _COOKIE_SAMESITE not in {"strict", "lax", "none"}:
 # ─── Single-use WebSocket tickets ────────────────────────────────────────────
 WS_TICKET_TTL_SECONDS = int(os.getenv("NETWATCH_WS_TICKET_TTL", "30"))
 
+# ─── Device cookie ───────────────────────────────────────────────────────────
+# Marks a browser that has signed in before, so its failed sign-ins are counted
+# separately from strangers on the same IP. It grants no access by itself.
+DEVICE_COOKIE_NAME = "netwatch_device"
+DEVICE_COOKIE_PATH = "/api/auth"
+DEVICE_TTL_SECONDS = 180 * 24 * 3600
 
-def _get_client_ip(request: Request) -> str:
-    """Best-effort client IP extraction.
+# An IPv6 host can pick any address in its /64, so the whole network is limited
+# too. The allowance is larger because honest neighbours also share a /64.
+IPV6_NETWORK_FACTOR = 5
 
-    Proxy headers are only honored when NETWATCH_TRUST_PROXY is enabled, because
-    trusting them unconditionally lets clients spoof their IP and evade limits.
+
+def _get_client_ip(request: HTTPConnection) -> str:
+    """The client's address, in one canonical form.
+
+    Uvicorn has already resolved X-Forwarded-For, reading from the right and only
+    through ``settings.TRUSTED_PROXIES``. Reading the header again here would let
+    a client claim any address by sending its own entries first.
     """
-    if _TRUST_PROXY_HEADERS:
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        real_ip = request.headers.get("x-real-ip")
-        if real_ip:
-            return real_ip
-    client = request.client
-    return client.host if client else "unknown"
+    host = request.client.host if request.client else "unknown"
+    try:
+        address = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return host
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
+def ipv6_network(client_ip: str) -> Optional[str]:
+    """The /64 a global or private IPv6 address belongs to, otherwise None."""
+    try:
+        address = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return None
+    if address.version != 6 or address.is_loopback:
+        return None
+    return str(ipaddress.ip_network((address, 64), strict=False))
 
 
 def _check_rate_limit(client_ip: str) -> bool:
     """Sliding-window rate limiter. Returns True if the request is allowed."""
-    return state.rate_limit_allow(client_ip, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_SECONDS)
+    if not state.rate_limit_allow(client_ip, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_SECONDS):
+        return False
+    # Charged second, so one host's refused requests do not drain the allowance
+    # it shares with its neighbours.
+    network = ipv6_network(client_ip)
+    return network is None or state.rate_limit_allow(
+        f"net:{network}", RATE_LIMIT_MAX * IPV6_NETWORK_FACTOR, RATE_LIMIT_WINDOW_SECONDS
+    )
 
 
 def check_rate_limit(client_ip: str) -> bool:
     """Public sliding-window rate limiter. Returns True if the request is allowed."""
     return _check_rate_limit(client_ip)
+
+
+def request_within_rate_limit(request: Request) -> bool:
+    """Rate limit a request by who sent it, falling back to its address.
+
+    Signed-in and previously signed-in browsers get their own allowance, so a
+    busy or hostile neighbour on the same IP cannot use it up. Both cookies are
+    signed and only issued after a sign-in, so they cannot be made up.
+    """
+    grant = grant_for_session(request.cookies.get(SESSION_COOKIE_NAME))
+    if grant is not None:
+        identity = f"session:{grant.nonce}"
+    else:
+        device_id = known_device_id(request)
+        if device_id is None:
+            return _check_rate_limit(_get_client_ip(request))
+        identity = f"device:{device_id}"
+    return state.rate_limit_allow(identity, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_SECONDS)
 
 
 # ─── Session tokens ──────────────────────────────────────────────────────────
@@ -101,10 +149,10 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def _session_signing_key() -> bytes:
-    """Derive a dedicated signing key so the raw operator key is never reused."""
+def _signing_key(purpose: str) -> bytes:
+    """Derive a key per purpose, so one kind of token never verifies as another."""
     configured = settings.API_KEY.strip()
-    return hashlib.sha256(f"netwatch-session-v1:{configured}".encode("utf-8")).digest()
+    return hashlib.sha256(f"netwatch-{purpose}-v1:{configured}".encode("utf-8")).digest()
 
 
 def _encode_payload(payload: dict) -> str:
@@ -113,10 +161,29 @@ def _encode_payload(payload: dict) -> str:
     )
 
 
-def _sign(body: str) -> str:
+def _sign(body: str, purpose: str) -> str:
     return _b64encode(
-        hmac.new(_session_signing_key(), body.encode("ascii"), hashlib.sha256).digest()
+        hmac.new(_signing_key(purpose), body.encode("ascii"), hashlib.sha256).digest()
     )
+
+
+def _verified_payload(token: Optional[str], purpose: str) -> Optional[dict]:
+    """Return a token's payload if its structure and signature are valid."""
+    # Cookies can carry any byte; our tokens are ASCII, and the comparison below
+    # raises on anything else.
+    if not token or not token.isascii() or not settings.API_KEY.strip():
+        return None
+    try:
+        version, body, signature = token.split(".")
+    except ValueError:
+        return None
+    if version != "v1" or not hmac.compare_digest(signature, _sign(body, purpose)):
+        return None
+    try:
+        payload = json.loads(_b64decode(body).decode("utf-8"))
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def create_session_token(now: Optional[float] = None) -> Tuple[str, int]:
@@ -132,7 +199,7 @@ def create_session_token(now: Optional[float] = None) -> Tuple[str, int]:
         "gen": state.session_generation(),
     }
     body = _encode_payload(payload)
-    token = f"v1.{body}.{_sign(body)}"
+    token = f"v1.{body}.{_sign(body, 'session')}"
     # Register the nonce so logout / logout-all can revoke this exact session.
     state.register_session(nonce, SESSION_TTL_SECONDS)
     return token, SESSION_TTL_SECONDS
@@ -142,23 +209,13 @@ def _parse_verified_token(
     token: Optional[str], now: Optional[float] = None
 ) -> Optional[dict]:
     """Verify signature/structure/expiry and return the payload, or None."""
-    if not token or not settings.API_KEY.strip():
+    payload = _verified_payload(token, "session")
+    if payload is None:
         return None
     try:
-        version, body, signature = token.split(".")
-    except ValueError:
-        return None
-    if version != "v1":
-        return None
-
-    if not hmac.compare_digest(signature, _sign(body)):
-        return None
-
-    try:
-        payload = json.loads(_b64decode(body).decode("utf-8"))
         expires_at = int(payload["exp"])
         issued_at = int(payload["iat"])
-    except (ValueError, KeyError, TypeError, UnicodeDecodeError):
+    except (ValueError, KeyError, TypeError):
         return None
 
     current = now if now is not None else time.time()
@@ -170,24 +227,57 @@ def _parse_verified_token(
     return payload
 
 
-def verify_session_token(token: Optional[str], now: Optional[float] = None) -> bool:
-    """Validate signature, expiry, server-side nonce, and revocation generation."""
+@dataclass(frozen=True)
+class AccessGrant:
+    """What a live connection's access rests on, so it can be checked again later.
+
+    A WebSocket is authorized once but stays open for hours. It keeps its grant
+    and loses access when the grant stops being active.
+    """
+
+    generation: int
+    # Set when access came from a browser session; None for the operator key.
+    nonce: Optional[str] = None
+    expires_at: Optional[float] = None
+
+    def is_active(self, now: Optional[float] = None) -> bool:
+        current = now if now is not None else time.time()
+        if self.expires_at is not None and current > self.expires_at:
+            return False
+        # "Sign out everywhere" bumps the generation, which ends every grant.
+        if self.generation != state.session_generation():
+            return False
+        return self.nonce is None or state.session_is_active(self.nonce)
+
+
+def grant_for_session(
+    token: Optional[str], now: Optional[float] = None
+) -> Optional[AccessGrant]:
+    """Return the grant behind a session token, or None if it gives no access."""
     payload = _parse_verified_token(token, now)
     if payload is None:
-        return False
+        return None
 
     nonce = payload.get("nonce")
     if not isinstance(nonce, str) or not nonce:
-        return False
-
+        return None
     try:
         generation = int(payload.get("gen", -1))
     except (TypeError, ValueError):
-        return False
-    if generation != state.session_generation():
-        return False
+        return None
 
-    return state.session_is_active(nonce)
+    grant = AccessGrant(generation=generation, nonce=nonce, expires_at=int(payload["exp"]))
+    return grant if grant.is_active(now) else None
+
+
+def grant_for_key() -> AccessGrant:
+    """Grant for a caller whose operator key was just validated."""
+    return AccessGrant(generation=state.session_generation())
+
+
+def verify_session_token(token: Optional[str], now: Optional[float] = None) -> bool:
+    """Validate signature, expiry, server-side nonce, and revocation generation."""
+    return grant_for_session(token, now) is not None
 
 
 def revoke_session_token(token: Optional[str]) -> bool:
@@ -245,6 +335,37 @@ def clear_session_cookie(response, request: Request) -> None:
         httponly=True,
         secure=_cookie_secure(request),
         samesite=_COOKIE_SAMESITE,
+    )
+
+
+# ─── Device cookie ───────────────────────────────────────────────────────────
+
+def create_device_token(device_id: Optional[str] = None, now: Optional[float] = None) -> str:
+    """Mint a signed device token, keeping ``device_id`` when renewing one."""
+    issued_at = int(now if now is not None else time.time())
+    body = _encode_payload(
+        {"id": device_id or secrets.token_hex(16), "exp": issued_at + DEVICE_TTL_SECONDS}
+    )
+    return f"v1.{body}.{_sign(body, 'device')}"
+
+
+def known_device_id(request: Request) -> Optional[str]:
+    """Return the id of a browser that has signed in before, or None."""
+    payload = _verified_payload(request.cookies.get(DEVICE_COOKIE_NAME), "device")
+    if payload is None or time.time() > payload["exp"]:
+        return None
+    return payload["id"]
+
+
+def set_device_cookie(response, device_id: Optional[str], request: Request) -> None:
+    response.set_cookie(
+        key=DEVICE_COOKIE_NAME,
+        value=create_device_token(device_id),
+        max_age=DEVICE_TTL_SECONDS,
+        httponly=True,
+        secure=_cookie_secure(request),
+        samesite=_COOKIE_SAMESITE,
+        path=DEVICE_COOKIE_PATH,
     )
 
 
@@ -417,20 +538,28 @@ def origin_is_allowed(origin: Optional[str]) -> bool:
 
 # ─── WebSocket tickets ───────────────────────────────────────────────────────
 
-def issue_ws_ticket() -> Tuple[str, int]:
-    """Mint a single-use, short-lived WebSocket ticket."""
+def issue_ws_ticket(grant: AccessGrant) -> Tuple[str, int]:
+    """Mint a single-use, short-lived WebSocket ticket that carries ``grant``."""
     if not _configured_key():
         raise RuntimeError("Cannot issue a WebSocket ticket without NETWATCH_API_KEY configured.")
     ticket = secrets.token_urlsafe(32)
-    state.issue_ticket(ticket, WS_TICKET_TTL_SECONDS)
+    state.issue_ticket(ticket, WS_TICKET_TTL_SECONDS, json.dumps(asdict(grant)))
     return ticket, WS_TICKET_TTL_SECONDS
 
 
-def consume_ws_ticket(ticket: Optional[str]) -> bool:
-    """Consume a ticket exactly once. Expired/unknown tickets fail closed."""
-    if not ticket:
-        return False
-    return state.consume_ticket(ticket)
+def consume_ws_ticket(ticket: Optional[str]) -> Optional[AccessGrant]:
+    """Consume a ticket exactly once. Expired/unknown tickets fail closed.
+
+    A ticket is also refused when the session that requested it has ended.
+    """
+    stored = state.consume_ticket(ticket) if ticket else None
+    if not stored:
+        return None
+    try:
+        grant = AccessGrant(**json.loads(stored))
+    except (TypeError, ValueError):
+        return None
+    return grant if grant.is_active() else None
 
 
 def build_auth_denied_response(detail: str, status_code: int = status.HTTP_403_FORBIDDEN) -> JSONResponse:

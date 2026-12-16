@@ -1,6 +1,13 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const securityHeaders = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
@@ -10,11 +17,17 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
+        // Tell the backend the real client address. Without it every LAN user
+        // looks like 127.0.0.1 and shares one sign-in lockout and rate limit.
+        xfwd: true,
       },
       '/ws': {
         target: 'ws://127.0.0.1:8000',
         ws: true,
+        xfwd: true,
       }
-    }
-  }
+    },
+    headers: securityHeaders,
+  },
+  preview: { headers: securityHeaders },
 })
