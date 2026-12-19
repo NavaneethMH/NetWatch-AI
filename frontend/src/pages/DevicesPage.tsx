@@ -1,5 +1,4 @@
-import '../devices.css';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState } from 'react';
 import { SortableTh } from '../components/tables/SortableTh';
 
 import {
@@ -12,15 +11,14 @@ import {
   Clock,
   X,
   Info,
-  KeyRound,
   Loader2,
   SearchX,
 } from 'lucide-react';
 import type { DeviceItem, DeviceListResponse, DiscoveryStatus, DeviceSummary } from '../types/telemetry';
-import { getAuthHeaders } from '../utils/auth';
-import { apiUrl } from '../utils/api';
-import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
-import type { LoadError } from '../utils/loadError';
+import { useApiData } from '../hooks/useApiData';
+import { apiFetch } from '../utils/api';
+import { isTimeout } from '../utils/loadError';
+import { LoadFailure } from '../components/ui/LoadFailure';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SlideOver } from '../components/ui/SlideOver';
 import { StateMessage } from '../components/ui/StateMessage';
@@ -200,12 +198,8 @@ function sortDevices(
 // ─── Main Page ───────────────────────────────────────────────────────────────
 
 export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenAuth }) => {
-  const [devices, setDevices] = useState<DeviceItem[]>([]);
-  const [discoveryStatus, setDiscoveryStatus] = useState<DiscoveryStatus | null>(null);
-  const [totalKnown, setTotalKnown] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
-  const [loadError, setLoadError] = useState<LoadError | null>(null);
+  const [starting, setStarting] = useState(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
@@ -214,106 +208,57 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenA
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const scanPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Follow a running scan closely, otherwise just keep up.
+  const refreshMs = scanning ? 2_000 : 10_000;
+  const params = new URLSearchParams({ limit: '500' });
+  if (statusFilter !== 'ALL') params.append('status', statusFilter);
+  if (search) params.append('search', search);
+  const list = useApiData<DeviceListResponse>(`/api/devices?${params}`, 'devices', refreshMs);
+  const discovery = useApiData<DiscoveryStatus>('/api/devices/discovery/status', 'discovery status', refreshMs);
+  const devices = list.data?.items ?? [];
+  const totalKnown = list.data?.total ?? 0;
+  const loadError = list.error;
+  const isLoading = (list.data === null && loadError === null) || (list.isOutdated && devices.length === 0);
+  const discoveryStatus = discovery.data;
 
-  // Stop the post-scan polling when leaving the page.
-  useEffect(() => () => {
-    if (scanPollRef.current) clearInterval(scanPollRef.current);
-  }, []);
-
-  // ── Fetch devices list ──
-  const fetchDevices = useCallback(async () => {
-    try {
-      let url = apiUrl('/api/devices?limit=500');
-      if (statusFilter !== 'ALL') url += `&status=${statusFilter}`;
-      if (search) url += `&search=${encodeURIComponent(search)}`;
-
-      const headers = getAuthHeaders();
-      const res = await fetch(url, { headers, credentials: 'include' });
-      const data = await readJsonOrThrow<DeviceListResponse>(res);
-      setDevices(data.items);
-      setTotalKnown(data.total);
-      setLoadError(null);
-    } catch (err) {
-      // Keep the last good list on screen; say why it isn't updating.
-      setLoadError(describeLoadError(err, 'devices'));
-    }
-  }, [statusFilter, search]);
-
-  // ── Fetch discovery status ──
-  const fetchDiscoveryStatus = useCallback(async () => {
-    try {
-      const res = await fetch(apiUrl('/api/devices/discovery/status'), {
-        headers: getAuthHeaders(),
-        credentials: 'include',
-      });
-      if (res.ok) {
-        const ds: DiscoveryStatus = await res.json();
-        setDiscoveryStatus(ds);
-        if (ds.status !== 'SCANNING') setScanning(false);
-      }
-    } catch { /* status poll; the next poll retries */ }
-  }, []);
-
-  // ── Initial load + periodic refresh ──
-  useEffect(() => {
-    const init = async () => {
-      setIsLoading(true);
-      await Promise.all([fetchDevices(), fetchDiscoveryStatus()]);
-      setIsLoading(false);
-    };
-    init();
-
-    pollRef.current = setInterval(() => {
-      fetchDevices();
-      fetchDiscoveryStatus();
-    }, 10_000);
-
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, [fetchDevices, fetchDiscoveryStatus]);
+  // Each new status answer says whether the scan we started has finished.
+  const [seenStatus, setSeenStatus] = useState(discoveryStatus);
+  if (seenStatus !== discoveryStatus) {
+    setSeenStatus(discoveryStatus);
+    if (scanning && discoveryStatus?.status !== 'SCANNING') setScanning(false);
+  }
 
   // ── Manual scan ──
-  const handleScan = useCallback(async () => {
-    if (scanning || discoveryStatus?.status === 'SCANNING') return;
-    setScanning(true);
+  const handleScan = async () => {
+    if (starting || scanning || discoveryStatus?.status === 'SCANNING') return;
     setScanNotice(null);
+    setStarting(true);
     try {
-      const headers = getAuthHeaders();
-      const res = await fetch(apiUrl('/api/devices/scan'), { method: 'POST', headers, credentials: 'include' });
+      const res = await apiFetch('/api/devices/scan', { method: 'POST' });
       if (res.status === 401) {
-        setScanning(false);
         setScanNotice('Sign in to start a scan.');
         return;
       }
       if (res.status === 429) {
         const wait = Number(res.headers.get('Retry-After')) || null;
-        setScanning(false);
         setScanNotice(wait ? `A scan ran recently. Scan again in ${wait} s.` : 'A scan ran recently. Wait a minute, then scan again.');
         return;
       }
       if (!res.ok) {
-        setScanning(false);
         setScanNotice(`The scan didn't start (the backend answered ${res.status}). Try again.`);
         return;
       }
-      // Poll status until IDLE
-      let attempts = 0;
-      if (scanPollRef.current) clearInterval(scanPollRef.current);
-      const poll = setInterval(async () => {
-        attempts++;
-        await fetchDiscoveryStatus();
-        await fetchDevices();
-        if (attempts > 60) clearInterval(poll); // safety cap: 60 * 2s = 2min
-      }, 2000);
-      scanPollRef.current = poll;
-    } catch {
-      setScanning(false);
-      setScanNotice("Can't reach the backend, so the scan didn't start.");
+      setScanning(true);
+    } catch (err) {
+      setScanNotice(
+        isTimeout(err)
+          ? "The backend didn't answer in time. The scan may have started anyway; check the status above."
+          : "Can't reach the backend, so the scan didn't start."
+      );
+    } finally {
+      setStarting(false);
     }
-  }, [scanning, discoveryStatus, fetchDiscoveryStatus, fetchDevices]);
+  };
 
   // ── Sort & filter ──
   const sorted = sortDevices(devices, sortKey, sortDir);
@@ -350,7 +295,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenA
       <DiscoveryStatusBar
         ds={discoveryStatus}
         onScan={handleScan}
-        scanning={scanning}
+        scanning={scanning || starting}
       />
 
       {scanNotice && (
@@ -426,14 +371,14 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenA
         </div>
       </div>
 
-      {loadError && devices.length > 0 && (
+      {loadError && list.data && (
         <div className="noc-notice tone-critical" role="alert">
           <AlertCircle size={14} aria-hidden="true" />
           <span>{loadError.title}. Showing the last list that loaded.</span>
         </div>
       )}
 
-      <div className="table-wrapper">
+      <div className="table-wrapper" aria-busy={list.isOutdated}>
         {isLoading ? (
           <div className="noc-state" aria-busy="true">
             <span className="noc-skeleton" style={{ width: '60%' }} />
@@ -441,25 +386,8 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenA
             <span className="noc-skeleton" style={{ width: '70%' }} />
             <span className="sr-only">Loading devices…</span>
           </div>
-        ) : loadError && devices.length === 0 ? (
-          <StateMessage
-            icon={loadError.needsSignIn ? KeyRound : AlertCircle}
-            tone={loadError.needsSignIn ? 'info' : 'critical'}
-            title={loadError.title}
-            body={loadError.body}
-            details={loadError.needsSignIn ? undefined : loadError.details}
-            actions={
-              loadError.needsSignIn ? (
-                <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
-                  <KeyRound size={14} aria-hidden="true" /> Sign in
-                </button>
-              ) : (
-                <button type="button" className="noc-btn-secondary" onClick={() => fetchDevices()}>
-                  <RefreshCw size={14} aria-hidden="true" /> Try again
-                </button>
-              )
-            }
-          />
+        ) : loadError && !list.data ? (
+          <LoadFailure error={loadError} onRetry={list.refresh} onSignIn={onOpenAuth} />
         ) : sorted.length === 0 && filtersActive ? (
           <StateMessage
             icon={SearchX}
@@ -477,7 +405,7 @@ export const DevicesPage: React.FC<DevicesPageProps> = ({ deviceSummary, onOpenA
             title="No devices discovered yet"
             body="Discovery runs in the background. Scan now to look for devices on this subnet."
             actions={
-              <button type="button" className="noc-btn-primary" onClick={handleScan} disabled={scanning}>
+              <button type="button" className="noc-btn-primary" onClick={handleScan} disabled={scanning || starting}>
                 <RefreshCw size={14} aria-hidden="true" /> Scan network
               </button>
             }

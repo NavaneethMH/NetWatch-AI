@@ -144,7 +144,7 @@ class DeviceService:
         error = None
 
         if result:
-            last_utc = _now_iso()  # approximate; we don't store scan time separately
+            last_utc = result.finished_utc
             duration = result.duration_seconds
             found = len(result.devices)
             iface = result.interface
@@ -173,7 +173,7 @@ class DeviceService:
             db.close()
 
         result = self._collector.last_scan_result
-        last_utc = result.method and _now_iso() if result else None  # type: ignore
+        last_utc = result.finished_utc if result else None
 
         return DeviceSummary(
             online=online,

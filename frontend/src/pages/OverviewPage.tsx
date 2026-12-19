@@ -10,7 +10,7 @@ import type {
 import { MetricBanner } from '../components/metrics/MetricBanner';
 import { LayoutDashboard } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
-import { ThroughputChart } from '../components/charts/ThroughputChart';
+import { LazyThroughputChart } from '../components/charts/LazyThroughputChart';
 import type { TimeRangeOption } from '../components/charts/ThroughputChart';
 import { useThroughputHistory } from '../hooks/useThroughputHistory';
 import { NetworkTotalsGrid } from '../components/metrics/NetworkTotalsGrid';
@@ -70,7 +70,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         isOffline={isOffline}
       />
 
-      <ThroughputChart
+      <LazyThroughputChart
         data={activeChartData}
         selectedRange={selectedRange}
         onRangeChange={setSelectedRange}

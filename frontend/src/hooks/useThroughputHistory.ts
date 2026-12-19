@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { TimeRangeOption } from '../components/charts/ThroughputChart';
 import type { ChartDataPoint, TimeSeriesResponse } from '../types/telemetry';
-import { apiUrl } from '../utils/api';
-import { getAuthHeaders } from '../utils/auth';
+import { apiFetch } from '../utils/api';
 import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
 import type { LoadError } from '../utils/loadError';
 
@@ -63,10 +62,7 @@ export function useThroughputHistory(range: TimeRangeOption, isOffline: boolean)
 
     const load = async () => {
       try {
-        const res = await fetch(apiUrl(`/api/analytics/timeseries?range=${range}&metrics=network`), {
-          headers: getAuthHeaders(),
-          credentials: 'include',
-        });
+        const res = await apiFetch(`/api/analytics/timeseries?range=${range}&metrics=network`);
         const series = await readJsonOrThrow<TimeSeriesResponse>(res);
         if (!cancelled) setResult({ range, points: toChartPoints(series), error: null });
       } catch (err) {

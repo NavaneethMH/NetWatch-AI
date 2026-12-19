@@ -1,16 +1,12 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import { SortableTh } from '../components/tables/SortableTh';
-import { apiUrl } from '../utils/api';
-import { getAuthHeaders } from '../utils/auth';
-import { AlertCircle, GitCommit, KeyRound, Network, RefreshCw, Search, SearchX, ShieldCheck } from 'lucide-react';
-import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
-import type { LoadError } from '../utils/loadError';
+import { useApiData } from '../hooks/useApiData';
+import { AlertCircle, GitCommit, Network, RefreshCw, Search, SearchX, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SlideOver } from '../components/ui/SlideOver';
+import { LoadFailure } from '../components/ui/LoadFailure';
 import { StateMessage } from '../components/ui/StateMessage';
 import type { ConnectionItem, ConnectionListResponse, ConnectionSummary } from '../types/telemetry';
-import '../devices.css';
-import '../connections.css';
 
 interface ConnectionsPageProps {
   connectionSummary?: ConnectionSummary | null;
@@ -21,10 +17,6 @@ type SortField = 'process_name' | 'pid' | 'protocol' | 'local_port' | 'remote_po
 type SortOrder = 'asc' | 'desc';
 
 export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSummary, onOpenAuth }) => {
-  const [connections, setConnections] = useState<ConnectionItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<LoadError | null>(null);
-  const [hasLoaded, setHasLoaded] = useState(false);
   const [selectedConn, setSelectedConn] = useState<ConnectionItem | null>(null);
 
   // Filters
@@ -37,43 +29,17 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
   const [sortField, setSortField] = useState<SortField>('state');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
 
-  // Fetch connections from GET /api/connections (reads existing state, no extra OS scan)
-  const fetchConnections = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const params = new URLSearchParams();
-      if (protoFilter !== 'ALL') params.append('protocol', protoFilter);
-      if (stateFilter !== 'ALL') params.append('state', stateFilter);
-      if (procFilter.trim()) params.append('process', procFilter.trim());
-      if (search.trim()) params.append('search', search.trim());
-      params.append('limit', '500');
+  const params = new URLSearchParams({ limit: '500' });
+  if (protoFilter !== 'ALL') params.append('protocol', protoFilter);
+  if (stateFilter !== 'ALL') params.append('state', stateFilter);
+  if (procFilter.trim()) params.append('process', procFilter.trim());
+  if (search.trim()) params.append('search', search.trim());
 
-      const res = await fetch(apiUrl(`/api/connections?${params.toString()}`), {
-        headers: getAuthHeaders(),
-        credentials: 'include',
-      });
-      const data = await readJsonOrThrow<ConnectionListResponse>(res);
-      setConnections(data.items);
-    } catch (err) {
-      setError(describeLoadError(err, 'connections'));
-    } finally {
-      setLoading(false);
-      setHasLoaded(true);
-    }
-  }, [protoFilter, stateFilter, procFilter, search]);
-
-  useEffect(() => {
-    fetchConnections();
-  }, [fetchConnections]);
-
-  // Periodic refresh every 5s so table reflects collector updates
-  useEffect(() => {
-    const timer = setInterval(() => {
-      fetchConnections();
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [fetchConnections]);
+  // Reads the collector's last scan, and follows it every 5 seconds.
+  const { data, error, isLoading: loading, isOutdated, refresh: fetchConnections } =
+    useApiData<ConnectionListResponse>(`/api/connections?${params}`, 'connections', 5000);
+  const connections = useMemo(() => data?.items ?? [], [data]);
+  const hasLoaded = data !== null || error !== null;
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -141,7 +107,7 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
   };
 
   const renderBody = () => {
-    if (!hasLoaded) {
+    if (!hasLoaded || (isOutdated && connections.length === 0)) {
       return (
         <div className="noc-state" aria-busy="true">
           <span className="noc-skeleton" style={{ width: '60%' }} />
@@ -151,27 +117,8 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
         </div>
       );
     }
-    if (error && connections.length === 0) {
-      return (
-        <StateMessage
-          icon={error.needsSignIn ? KeyRound : AlertCircle}
-          tone={error.needsSignIn ? 'info' : 'critical'}
-          title={error.title}
-          body={error.body}
-          details={error.needsSignIn ? undefined : error.details}
-          actions={
-            error.needsSignIn ? (
-              <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
-                <KeyRound size={14} aria-hidden="true" /> Sign in
-              </button>
-            ) : (
-              <button type="button" className="noc-btn-secondary" onClick={() => fetchConnections()}>
-                <RefreshCw size={14} aria-hidden="true" /> Try again
-              </button>
-            )
-          }
-        />
-      );
+    if (error && !data) {
+      return <LoadFailure error={error} onRetry={fetchConnections} onSignIn={onOpenAuth} />;
     }
     if (connections.length === 0 && filtersActive) {
       return (
@@ -391,14 +338,23 @@ export const ConnectionsPage: React.FC<ConnectionsPageProps> = ({ connectionSumm
         </div>
       </div>
 
-      {error && connections.length > 0 && (
+      {error && data && (
         <div className="noc-notice tone-critical" role="alert">
           <AlertCircle size={14} aria-hidden="true" />
           <span>{error.title}. Showing the last successful scan.</span>
         </div>
       )}
 
-      <div className="connections-table-container">{renderBody()}</div>
+      {connectionSummary?.status === 'STALE' && (
+        <div className="noc-notice tone-warning" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>
+            Connection scans are failing, so this list is out of date. {connectionSummary.error ?? ''}
+          </span>
+        </div>
+      )}
+
+      <div className="connections-table-container" aria-busy={isOutdated}>{renderBody()}</div>
 
       <div className="conn-footer">
         <span className="conn-footer__note">

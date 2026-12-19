@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import '../devices.css';
 import { AlertCircle, Check, KeyRound, LogOut, ShieldCheck, ShieldOff } from 'lucide-react';
+import { isTimeout } from '../utils/loadError';
 import { AuthError, logout, logoutAll } from '../utils/auth';
 import type { SessionStatus } from '../utils/auth';
 
@@ -51,7 +51,9 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({ session, checking, o
       onSignedOut();
     } catch (err) {
       setSignOutError(
-        `You are still signed in. ${
+        isTimeout(err)
+          ? "The backend didn't answer in time, so you may still be signed in. Try again."
+          : `You are still signed in. ${
           err instanceof AuthError
             ? err.message
             : "Can't reach the backend. Check that it is running, then try again."
@@ -75,7 +77,9 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({ session, checking, o
           ? 'Your session has already ended. Sign in, then try again.'
           : err instanceof AuthError
             ? err.message
-            : "Can't reach the backend. Check that it is running, then try again."
+            : isTimeout(err)
+              ? "The backend didn't answer in time, so sessions may or may not have ended. Try again."
+              : "Can't reach the backend. Check that it is running, then try again."
       );
     }
   };

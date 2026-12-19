@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTelemetry } from './hooks/useTelemetry';
 import { useHashRoute } from './hooks/useHashRoute';
 import { Header } from './components/layout/Header';
@@ -7,19 +7,51 @@ import { ConnectionBanner } from './components/layout/ConnectionBanner';
 import { AuthModal } from './components/modals/AuthModal';
 import { OverviewPage } from './pages/OverviewPage';
 import { InterfacesPage } from './pages/InterfacesPage';
-import { HistoryPage } from './pages/HistoryPage';
 import { NetworkPage } from './pages/NetworkPage';
-import { AlertsPage } from './pages/AlertsPage';
-import { DevicesPage } from './pages/DevicesPage';
-import { ConnectionsPage } from './pages/ConnectionsPage';
-import { ProtocolsPage } from './pages/ProtocolsPage';
-import { SecurityPage } from './pages/SecurityPage';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { checkSession } from './utils/auth';
 import type { SessionStatus } from './utils/auth';
-// Loaded after every page stylesheet so the shared design-system rules win.
+// All styles load here, not with the pages that load later: the shared design-system
+// rules in system.css win only because they come last.
+import './devices.css';
+import './connections.css';
+import './protocols.css';
 import './system.css';
 
+// Loaded on first visit, and rendered again only when their own data changes
+// rather than on every live update.
+const loadHistory = () => import('./pages/HistoryPage');
+const loadAlerts = () => import('./pages/AlertsPage');
+const loadDevices = () => import('./pages/DevicesPage');
+const loadConnections = () => import('./pages/ConnectionsPage');
+const loadProtocols = () => import('./pages/ProtocolsPage');
+const loadSecurity = () => import('./pages/SecurityPage');
+const HistoryPage = memo(lazy(() => loadHistory().then(m => ({ default: m.HistoryPage }))));
+const AlertsPage = memo(lazy(() => loadAlerts().then(m => ({ default: m.AlertsPage }))));
+const DevicesPage = memo(lazy(() => loadDevices().then(m => ({ default: m.DevicesPage }))));
+const ConnectionsPage = memo(lazy(() => loadConnections().then(m => ({ default: m.ConnectionsPage }))));
+const ProtocolsPage = memo(lazy(() => loadProtocols().then(m => ({ default: m.ProtocolsPage }))));
+const SecurityPage = memo(lazy(() => loadSecurity().then(m => ({ default: m.SecurityPage }))));
+
+/** Fetched in the background soon after start, so every page still opens if the backend goes down. */
+const PRELOAD_AFTER_MS = 3_000;
+const preloadPages = () => {
+  const loadChart = () => import('./components/charts/ThroughputChart');
+  for (const load of [loadChart, loadAlerts, loadConnections, loadDevices, loadProtocols, loadSecurity, loadHistory]) {
+    load().catch(() => { /* tried again when the page is opened */ });
+  }
+};
+
 const NAV_ID = 'primary-navigation';
+const SIGNED_OUT: SessionStatus = { authenticated: false, authMethod: null, expiresIn: null, mfaRequired: null };
+
+const PageLoading: React.FC = () => (
+  <div className="noc-card noc-state" aria-busy="true">
+    <span className="noc-skeleton" style={{ width: '60%' }} />
+    <span className="noc-skeleton" style={{ width: '80%' }} />
+    <span className="sr-only">Loading page…</span>
+  </div>
+);
 
 export const App: React.FC = () => {
   const [activePage] = useHashRoute();
@@ -40,6 +72,7 @@ export const App: React.FC = () => {
     protocolSummary,
     connState,
     connIssue,
+    storageOk,
     nextRetryAt,
     metricHistory,
     lastMessageTime,
@@ -49,7 +82,8 @@ export const App: React.FC = () => {
     activeInterfaceName
   } = useTelemetry(60);
 
-  const isOffline = connState === 'OFFLINE';
+  // While reconnecting, what is on screen is still the old data.
+  const isOffline = connState === 'OFFLINE' || (connState === 'CONNECTING' && lastMessageTime !== null);
 
   const refreshSession = useCallback(() => {
     checkSession().then(setSession);
@@ -58,6 +92,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     refreshSession();
   }, [refreshSession]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(preloadPages, PRELOAD_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // A rejected stream means the session is gone, whatever we thought before.
   const signedIn = !!session?.authenticated && connIssue !== 'auth';
@@ -115,6 +154,7 @@ export const App: React.FC = () => {
 
       <Header
         connState={connState}
+        storageOk={storageOk}
         activeInterface={activeInterfaceName}
         lastSyncFormatted={lastSyncFormatted}
         hasSession={signedIn}
@@ -128,6 +168,7 @@ export const App: React.FC = () => {
       <ConnectionBanner
         connState={connState}
         connIssue={connIssue}
+        storageOk={storageOk}
         nextRetryAt={nextRetryAt}
         lastMessageTime={lastMessageTime}
         onSignIn={openAuth}
@@ -154,6 +195,8 @@ export const App: React.FC = () => {
         />
 
         <main className="noc-main-content" id="main-content" ref={mainRef} tabIndex={-1}>
+          <ErrorBoundary key={activePage} subject="This page">
+          <Suspense fallback={<PageLoading />}>
           {activePage === 'overview' && (
             <OverviewPage
               system={systemData}
@@ -184,7 +227,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activePage === 'history' && <HistoryPage />}
+          {activePage === 'history' && <HistoryPage onOpenAuth={openAuth} />}
 
           {activePage === 'alerts' && <AlertsPage alertsSummary={alertsSummary} onOpenAuth={openAuth} />}
 
@@ -196,12 +239,14 @@ export const App: React.FC = () => {
 
           {activePage === 'security' && (
             <SecurityPage
-              session={signedIn && session ? session : { authenticated: false, authMethod: null, expiresIn: null, mfaRequired: null }}
+              session={signedIn && session ? session : SIGNED_OUT}
               checking={session === null}
               onOpenAuth={openAuth}
               onSignedOut={handleAuthSaved}
             />
           )}
+          </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 

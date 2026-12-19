@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import List, Optional
 from datetime import datetime, timezone
 
@@ -32,6 +33,7 @@ class ProtocolAnalyticsService:
         self._lock = threading.RLock()
         self._latest_window: Optional[ProtocolWindowMetric] = None
         self._summary: ProtocolSummary = ProtocolSummary(status="WARMING_UP")
+        self._last_window_mono: Optional[float] = None
 
         if register_with_collector:
             packet_collector.register_callback(self.on_window_finalized)
@@ -67,6 +69,7 @@ class ProtocolAnalyticsService:
 
         with self._lock:
             self._latest_window = metric
+            self._last_window_mono = time.monotonic()
             self._summary = ProtocolSummary(
                 status=win.status,
                 interface=win.interface,
@@ -124,10 +127,23 @@ class ProtocolAnalyticsService:
         finally:
             db.close()
 
+    def _stale_reason(self) -> Optional[str]:
+        """Why the last window is too old to present as current, or None."""
+        if self._last_window_mono is None:
+            return None
+        age = time.monotonic() - self._last_window_mono
+        # Outlasts one 10 s SQLite busy timeout, which holds up the capture thread.
+        if age <= max(15.0, packet_collector.window_seconds * 5):
+            return None
+        return f"No capture window for {age:.0f} s."
+
     def get_current(self) -> ProtocolWindowMetric:
-        """Returns the most recent aggregated window metric."""
+        """Returns the most recent aggregated window metric, marked STALE when it is old."""
         with self._lock:
             if self._latest_window:
+                stale = self._stale_reason()
+                if stale:
+                    return self._latest_window.model_copy(update={"status": "STALE", "error_message": stale})
                 return self._latest_window
 
         now = 0.0
@@ -144,6 +160,9 @@ class ProtocolAnalyticsService:
     def get_summary(self) -> ProtocolSummary:
         """Returns lightweight protocol summary for WebSocket/KPI."""
         with self._lock:
+            stale = self._stale_reason()
+            if stale:
+                return self._summary.model_copy(update={"status": "STALE", "limitation_reason": stale})
             return self._summary
 
     def get_history(

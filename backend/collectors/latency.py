@@ -19,6 +19,21 @@ from backend.schemas.latency import LatencySnapshot
 
 logger = logging.getLogger("netwatch.collectors.latency")
 
+# "time=12ms" or "time<1ms". The word before it and the unit depend on the display
+# language: "Zeit=12ms", "temps=12 ms", "время=12мс".
+_WINDOWS_TIME = re.compile(r"[=<]\s?(\d+)\s?(?:ms|мс)")
+
+
+def _windows_reply_times(output: str) -> list[float]:
+    """Round-trip time of every real reply in Windows ping output.
+
+    "Destination host unreachable" comes from a router and has no time, but Windows
+    counts it as received. The closing minimum/maximum/average line has three times.
+    """
+    lines = (_WINDOWS_TIME.findall(line) for line in output.splitlines())
+    return [float(times[0]) for times in lines if len(times) == 1]
+
+
 class LatencyCollector:
     """Probes connectivity to a configured target continuously in a dedicated background worker."""
 
@@ -121,6 +136,9 @@ class LatencyCollector:
                 cmd,
                 capture_output=True,
                 text=True,
+                # Windows console programs write in the OEM code page, not the ANSI one.
+                encoding="oem" if os.name == "nt" else None,
+                errors="replace",
                 timeout=count * 2.0,
                 shell=False
             )
@@ -128,31 +146,11 @@ class LatencyCollector:
 
             if os.name == 'nt':
                 # Windows ping parsing
-                # Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)
-                stats_match = re.search(r"Packets:\s*Sent\s*=\s*(\d+),\s*Received\s*=\s*(\d+),\s*Lost\s*=\s*(\d+)", output)
-                if stats_match:
-                    sent = int(stats_match.group(1))
-                    received = int(stats_match.group(2))
-                else:
-                    loss_match = re.search(r"\((\d+)%\s+loss\)", output)
-                    if loss_match:
-                        loss_pct = float(loss_match.group(1))
-                        received = int(round(sent * (1.0 - (loss_pct / 100.0))))
-
-                times_match = re.search(
-                    r"Minimum\s*=\s*(\d+)ms,\s*Maximum\s*=\s*(\d+)ms,\s*Average\s*=\s*(\d+)ms",
-                    output
-                )
-                if times_match:
-                    min_lat = float(times_match.group(1))
-                    max_lat = float(times_match.group(2))
-                    avg_lat = float(times_match.group(3))
-
-                replies = re.findall(r"time[=<](\d+)ms", output)
+                replies = _windows_reply_times(output)
+                received = min(len(replies), sent)
                 if replies:
-                    last_lat = float(replies[-1])
-                elif avg_lat is not None:
-                    last_lat = avg_lat
+                    min_lat, max_lat, last_lat = min(replies), max(replies), replies[-1]
+                    avg_lat = float(sum(replies) // len(replies))  # whole ms, as ping reports it
 
             else:
                 # Unix ping parsing

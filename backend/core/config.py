@@ -151,6 +151,8 @@ class Settings:
     ENABLE_DOCS: bool = True
     # Whether GET /api/health is reachable without authentication.
     PUBLIC_HEALTH: bool = True
+    # Whether the API also serves the built dashboard from frontend/dist.
+    SERVE_DASHBOARD: bool = False
     # Optional TLS termination for the built-in Uvicorn launcher.
     SSL_CERTFILE: str = ""
     SSL_KEYFILE: str = ""
@@ -221,6 +223,11 @@ class Settings:
             "NETWATCH_ENABLE_DOCS", self.ENVIRONMENT != "production"
         )
         self.PUBLIC_HEALTH = _env_bool("NETWATCH_PUBLIC_HEALTH", True)
+        # Development uses the Vite server, which rebuilds on every change.
+        self.SERVE_DASHBOARD = _env_bool(
+            "NETWATCH_SERVE_DASHBOARD", self.ENVIRONMENT == "production"
+        )
+        self.TELEMETRY_RETENTION_DAYS = _env_number("TELEMETRY_RETENTION_DAYS", 7)
 
         self.DATABASE_URL = os.getenv("NETWATCH_DATABASE_URL", "").strip() or (
             f"sqlite:///{BASE_DIR}/database/netwatch.db"

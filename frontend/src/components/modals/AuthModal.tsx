@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Key, Check, X, Eye, EyeOff, AlertCircle, LogOut, Loader2 } from 'lucide-react';
+import { isTimeout } from '../../utils/loadError';
 import {
   AuthError,
   checkSession,
@@ -130,7 +131,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSaved }
       await logout();
     } catch (err) {
       setStatus('INVALID');
-      setMessage(`You are still signed in. ${describeError(err)}`);
+      setMessage(
+        isTimeout(err)
+          ? "The backend didn't answer in time, so you may still be signed in. Try again."
+          : `You are still signed in. ${describeError(err)}`
+      );
       return;
     }
     setSessionActive(false);

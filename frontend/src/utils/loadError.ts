@@ -18,6 +18,9 @@ export class HttpError extends Error {
   }
 }
 
+/** True when a request was given up on. The backend may still have carried it out. */
+export const isTimeout = (err: unknown) => err instanceof DOMException && err.name === 'TimeoutError';
+
 /** Parse a JSON response, throwing HttpError for non-OK answers. */
 export async function readJsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) throw new HttpError(res.status, res.url);
@@ -51,6 +54,14 @@ export function describeLoadError(err: unknown, subject: string): LoadError {
       needsSignIn: false,
       title: `Couldn't load ${subject}`,
       body: 'The backend returned an error. Try again; if it keeps failing, check the backend log.',
+      details,
+    };
+  }
+  if (isTimeout(err)) {
+    return {
+      needsSignIn: false,
+      title: `The backend took too long to send ${subject}`,
+      body: 'It is running but not answering in time. Try again in a moment.',
       details,
     };
   }

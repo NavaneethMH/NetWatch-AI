@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
 const securityHeaders = {
@@ -29,5 +29,12 @@ export default defineConfig({
     },
     headers: securityHeaders,
   },
+  // Files stay files: the production security policy blocks embedded data: fonts.
+  build: { assetsInlineLimit: 0 },
   preview: { headers: securityHeaders },
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.test.{ts,tsx}'],
+    setupFiles: './src/test/setup.ts',
+  },
 })

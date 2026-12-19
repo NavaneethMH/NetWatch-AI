@@ -14,8 +14,8 @@ from __future__ import annotations
 import math
 import sqlite3
 import time
-from datetime import datetime, timezone, timedelta
-from typing import List, Optional, Sequence
+from datetime import datetime, timezone
+from typing import List, Optional
 
 from fastapi import HTTPException
 from backend.database.session import engine
@@ -46,30 +46,49 @@ def _human_span(seconds: float) -> str:
     return f"{seconds / 86400:.1f}d"
 
 
-def _percentile(sorted_vals: list, pct: float) -> Optional[float]:
-    if not sorted_vals:
-        return None
-    idx = (pct / 100) * (len(sorted_vals) - 1)
-    lo, hi = int(idx), min(int(idx) + 1, len(sorted_vals) - 1)
-    return sorted_vals[lo] + (idx - lo) * (sorted_vals[hi] - sorted_vals[lo])
+def _in_window(table: str) -> str:
+    """Condition for rows between :start and :end, as one sequential read.
+
+    Rows are stored in the order they were sampled, so the window is one block of
+    IDs. Reading that block is several times faster than looking up each row
+    through the time index, which the "+" stops SQLite from choosing.
+    """
+    edges = f"FROM {table} WHERE timestamp >= :start AND timestamp <= :end"
+    return (
+        f"id BETWEEN (SELECT MIN(id) {edges}) AND (SELECT MAX(id) {edges}) "
+        "AND +timestamp >= :start AND +timestamp <= :end"
+    )
 
 
-def _aggregate(vals: list) -> MetricAggregate:
-    clean = [v for v in vals if v is not None]
-    if not clean:
+def _aggregate(conn: sqlite3.Connection, table: str, column: str, where: str, params: dict) -> MetricAggregate:
+    """Min, max, average and 95th percentile of one column, computed inside SQLite.
+
+    ``table``, ``column`` and ``where`` are constants from this module, never input.
+    """
+    where = f"{where} AND {column} IS NOT NULL"
+    count, low, high, avg = conn.execute(
+        f"SELECT COUNT(*), MIN({column}), MAX({column}), AVG({column}) FROM {table} WHERE {where}",  # nosec
+        params,
+    ).fetchone()
+    if not count:
         return MetricAggregate(sample_count=0)
-    clean.sort()
+    # Interpolate between the two values around the 95% position.
+    position = 0.95 * (count - 1)
+    below = int(position)
+    above = min(below + 1, count - 1)
+    # Counted from the largest value: SQLite then keeps 5% of the rows while sorting, not 95%.
+    top_down = [row[0] for row in conn.execute(
+        f"SELECT {column} FROM {table} WHERE {where} ORDER BY {column} DESC LIMIT 2 OFFSET :skip",  # nosec
+        {**params, "skip": count - 1 - above},
+    )]
+    p95 = top_down[-1] + (position - below) * (top_down[0] - top_down[-1])
     return MetricAggregate(
-        min=round(min(clean), 4),
-        max=round(max(clean), 4),
-        avg=round(sum(clean) / len(clean), 4),
-        p95=round(_percentile(clean, 95), 4),
-        sample_count=len(clean),
+        min=round(low, 4), max=round(high, 4), avg=round(avg, 4), p95=round(p95, 4), sample_count=count,
     )
 
 
 def _raw_conn() -> sqlite3.Connection:
-    """Open a direct read-only SQLite connection bypassing SQLAlchemy.
+    """Open a direct SQLite connection that refuses writes, bypassing SQLAlchemy.
 
     The retention and coverage queries use SQLite-specific pragmas. Refuse to run
     against a different backend instead of silently issuing invalid SQL.
@@ -83,7 +102,8 @@ def _raw_conn() -> sqlite3.Connection:
     if not db_path:
         db_url: str = str(engine.url)
         db_path = db_url.replace("sqlite:///", "").replace("sqlite://", "")
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn = sqlite3.connect(db_path, check_same_thread=False, timeout=10.0)
+    conn.execute("PRAGMA query_only = ON")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -282,6 +302,34 @@ def _resolve_and_guard_window(
     return start, end
 
 
+_LIVE = " AND status = 'LIVE'"
+
+# Metric family -> (table, extra condition, {output field: SQL aggregate}).
+_TIMESERIES: dict[str, tuple[str, str, dict[str, str]]] = {
+    "network": ("network_metrics", _LIVE, {
+        "download_mbps": "AVG(download_mbps)",
+        "upload_mbps": "AVG(upload_mbps)",
+    }),
+    "system": ("system_metrics", "", {
+        "cpu_percent": "AVG(cpu_percent)",
+        "memory_percent": "AVG(memory_percent)",
+    }),
+    "latency": ("latency_metrics", "", {
+        "latency_avg_ms": "AVG(latency_avg_ms)",
+        "latency_min_ms": "AVG(latency_min_ms)",
+        "latency_max_ms": "AVG(latency_max_ms)",
+        "packet_loss_percent": "AVG(packet_loss_percent)",
+    }),
+    "protocol": ("protocol_metrics", _LIVE, {
+        "pps": "AVG(packets_per_second)",
+        **{name: f"SUM({name})" for name in (
+            "total_packets", "tcp_packets", "udp_packets", "icmp_packets",
+            "dns_packets", "ipv4_packets", "ipv6_packets",
+        )},
+    }),
+}
+
+
 def get_timeseries(
     range_key: str = "1h",
     from_ts: Optional[float] = None,
@@ -325,125 +373,31 @@ def get_timeseries(
             detail=f"Invalid metrics: {sorted(invalid)}. Allowed: {sorted(allowed_metrics)}",
         )
 
+    buckets: dict[int, dict] = {}
     conn = _raw_conn()
     try:
-        buckets: dict[int, dict] = {}
-
-        def _bucket_key(ts: float) -> int:
-            return int(ts // bucket_seconds) * bucket_seconds
-
-        # ── Network ──────────────────────────────────────────────────────────
-        if "network" in want:
-            cur = conn.execute(
-                """
-                SELECT timestamp, download_mbps, upload_mbps
-                FROM network_metrics
-                WHERE timestamp >= ? AND timestamp <= ? AND status = 'LIVE'
-                ORDER BY timestamp ASC
-                """,
-                (start, end),
+        for metric in want:
+            table, condition, columns = _TIMESERIES[metric]
+            selected = ", ".join(f"{expression} AS {name}" for name, expression in columns.items())
+            # Grouping in SQLite keeps a week of samples out of Python, where it
+            # would hold up the live collectors. Names are constants, never input.
+            rows = conn.execute(
+                f"SELECT CAST(timestamp / :bucket AS INTEGER) * :bucket AS bucket, {selected} "  # nosec
+                f"FROM {table} WHERE {_in_window(table)}{condition} GROUP BY 1",
+                {"bucket": bucket_seconds, "start": start, "end": end},
             )
-            for row in cur.fetchall():
-                k = _bucket_key(row["timestamp"])
-                b = buckets.setdefault(k, {})
-                b.setdefault("_dl", []).append(row["download_mbps"])
-                b.setdefault("_ul", []).append(row["upload_mbps"])
-
-        # ── System ───────────────────────────────────────────────────────────
-        if "system" in want:
-            cur = conn.execute(
-                """
-                SELECT timestamp, cpu_percent, memory_percent
-                FROM system_metrics
-                WHERE timestamp >= ? AND timestamp <= ?
-                ORDER BY timestamp ASC
-                """,
-                (start, end),
-            )
-            for row in cur.fetchall():
-                k = _bucket_key(row["timestamp"])
-                b = buckets.setdefault(k, {})
-                b.setdefault("_cpu", []).append(row["cpu_percent"])
-                b.setdefault("_mem", []).append(row["memory_percent"])
-
-        # ── Latency ──────────────────────────────────────────────────────────
-        if "latency" in want:
-            cur = conn.execute(
-                """
-                SELECT timestamp, latency_avg_ms, latency_min_ms, latency_max_ms, packet_loss_percent
-                FROM latency_metrics
-                WHERE timestamp >= ? AND timestamp <= ?
-                ORDER BY timestamp ASC
-                """,
-                (start, end),
-            )
-            for row in cur.fetchall():
-                k = _bucket_key(row["timestamp"])
-                b = buckets.setdefault(k, {})
-                b.setdefault("_lat_avg", []).append(row["latency_avg_ms"])
-                b.setdefault("_lat_min", []).append(row["latency_min_ms"])
-                b.setdefault("_lat_max", []).append(row["latency_max_ms"])
-                b.setdefault("_loss", []).append(row["packet_loss_percent"])
-
-        # ── Protocol ─────────────────────────────────────────────────────────
-        if "protocol" in want:
-            cur = conn.execute(
-                """
-                SELECT timestamp, packets_per_second, total_packets,
-                       tcp_packets, udp_packets, icmp_packets, dns_packets,
-                       ipv4_packets, ipv6_packets
-                FROM protocol_metrics
-                WHERE timestamp >= ? AND timestamp <= ? AND status = 'LIVE'
-                ORDER BY timestamp ASC
-                """,
-                (start, end),
-            )
-            for row in cur.fetchall():
-                k = _bucket_key(row["timestamp"])
-                b = buckets.setdefault(k, {})
-                b.setdefault("_pps", []).append(row["packets_per_second"])
-                b.setdefault("_tp", []).append(row["total_packets"])
-                b.setdefault("_tcp", []).append(row["tcp_packets"])
-                b.setdefault("_udp", []).append(row["udp_packets"])
-                b.setdefault("_icmp", []).append(row["icmp_packets"])
-                b.setdefault("_dns", []).append(row["dns_packets"])
-                b.setdefault("_ipv4", []).append(row["ipv4_packets"])
-                b.setdefault("_ipv6", []).append(row["ipv6_packets"])
-
+            for row in rows:
+                values = buckets.setdefault(row["bucket"], {})
+                for name in columns:
+                    value = row[name]
+                    values[name] = round(value, 4) if isinstance(value, float) else value
     finally:
         conn.close()
 
-    def _avg(lst):
-        clean = [v for v in lst if v is not None]
-        return round(sum(clean) / len(clean), 4) if clean else None
-
-    def _sum(lst):
-        clean = [v for v in lst if v is not None]
-        return sum(clean) if clean else None
-
-    points: list[TimeSeriesPoint] = []
-    for k in sorted(buckets.keys()):
-        b = buckets[k]
-        points.append(TimeSeriesPoint(
-            bucket_ts=float(k),
-            bucket_utc=_utc(float(k)),
-            download_mbps=_avg(b.get("_dl", [])),
-            upload_mbps=_avg(b.get("_ul", [])),
-            cpu_percent=_avg(b.get("_cpu", [])),
-            memory_percent=_avg(b.get("_mem", [])),
-            latency_avg_ms=_avg(b.get("_lat_avg", [])),
-            latency_min_ms=_avg(b.get("_lat_min", [])),
-            latency_max_ms=_avg(b.get("_lat_max", [])),
-            packet_loss_percent=_avg(b.get("_loss", [])),
-            pps=_avg(b.get("_pps", [])),
-            total_packets=_sum(b.get("_tp", [])),
-            tcp_packets=_sum(b.get("_tcp", [])),
-            udp_packets=_sum(b.get("_udp", [])),
-            icmp_packets=_sum(b.get("_icmp", [])),
-            dns_packets=_sum(b.get("_dns", [])),
-            ipv4_packets=_sum(b.get("_ipv4", [])),
-            ipv6_packets=_sum(b.get("_ipv6", [])),
-        ))
+    points = [
+        TimeSeriesPoint(bucket_ts=float(ts), bucket_utc=_utc(float(ts)), **buckets[ts])
+        for ts in sorted(buckets)
+    ]
 
     active_metrics = list(want)
     return TimeSeriesResponse(
@@ -473,39 +427,24 @@ def get_report(
 
     conn = _raw_conn()
     try:
-        # Network
-        cur = conn.execute(
-            "SELECT download_mbps, upload_mbps FROM network_metrics "
-            "WHERE timestamp >= ? AND timestamp <= ? AND status = 'LIVE'",
-            (start, end),
-        )
-        rows = cur.fetchall()
-        dl_vals = [r["download_mbps"] for r in rows]
-        ul_vals = [r["upload_mbps"] for r in rows]
-
-        # System
-        cur = conn.execute(
-            "SELECT cpu_percent, memory_percent FROM system_metrics "
-            "WHERE timestamp >= ? AND timestamp <= ?",
-            (start, end),
-        )
-        rows = cur.fetchall()
-        cpu_vals = [r["cpu_percent"] for r in rows]
-        mem_vals = [r["memory_percent"] for r in rows]
-
-        # Latency
-        cur = conn.execute(
-            "SELECT latency_avg_ms, packet_loss_percent FROM latency_metrics "
-            "WHERE timestamp >= ? AND timestamp <= ?",
-            (start, end),
-        )
-        rows = cur.fetchall()
-        lat_vals = [r["latency_avg_ms"] for r in rows]
-        loss_vals = [r["packet_loss_percent"] for r in rows]
+        metrics = {
+            field: _aggregate(
+                conn, table, column, _in_window(table) + condition, {"start": start, "end": end}
+            )
+            for field, table, column, condition in (
+                ("download_mbps", "network_metrics", "download_mbps", _LIVE),
+                ("upload_mbps", "network_metrics", "upload_mbps", _LIVE),
+                ("cpu_percent", "system_metrics", "cpu_percent", ""),
+                ("memory_percent", "system_metrics", "memory_percent", ""),
+                ("latency_avg_ms", "latency_metrics", "latency_avg_ms", ""),
+                ("packet_loss_percent", "latency_metrics", "packet_loss_percent", ""),
+                ("pps", "protocol_metrics", "packets_per_second", _LIVE),
+            )
+        }
 
         # Protocol
         cur = conn.execute(
-            """
+            f"""
             SELECT SUM(total_packets) as total_p,
                    SUM(tcp_packets) as tcp_p,
                    SUM(udp_packets) as udp_p,
@@ -514,18 +453,11 @@ def get_report(
                    SUM(ipv4_packets) as ipv4_p,
                    SUM(ipv6_packets) as ipv6_p
             FROM protocol_metrics
-            WHERE timestamp >= ? AND timestamp <= ? AND status = 'LIVE'
-            """,
-            (start, end),
+            WHERE {_in_window("protocol_metrics")}{_LIVE}
+            """,  # nosec: constants only
+            {"start": start, "end": end},
         )
         proto_agg = cur.fetchone()
-
-        cur2 = conn.execute(
-            "SELECT packets_per_second FROM protocol_metrics "
-            "WHERE timestamp >= ? AND timestamp <= ? AND status = 'LIVE'",
-            (start, end),
-        )
-        pps_vals = [r["packets_per_second"] for r in cur2.fetchall()]
 
         total_p = int(proto_agg["total_p"] or 0)
         tcp_p = int(proto_agg["tcp_p"] or 0)
@@ -557,13 +489,7 @@ def get_report(
         to_utc=_utc(end),
         window_seconds=window_span,
         window_human=_human_span(window_span),
-        download_mbps=_aggregate(dl_vals),
-        upload_mbps=_aggregate(ul_vals),
-        cpu_percent=_aggregate(cpu_vals),
-        memory_percent=_aggregate(mem_vals),
-        latency_avg_ms=_aggregate(lat_vals),
-        packet_loss_percent=_aggregate(loss_vals),
-        pps=_aggregate(pps_vals),
+        **metrics,
         total_packets=total_p,
         tcp_share_pct=_pct(tcp_p, total_p),
         udp_share_pct=_pct(udp_p, total_p),

@@ -67,6 +67,11 @@ class AlertService:
             info_count=0
         )
 
+    @property
+    def last_summary(self) -> AlertSummary:
+        """Active-alert counts from the last successful evaluation."""
+        return self._last_summary
+
     def evaluate_tick(
         self,
         sys_snap: SystemTelemetryResponse,
@@ -216,7 +221,7 @@ class AlertService:
             ))
 
         # 3. Network Collector Status
-        if net_snap.status in ("RESET", "WARMING_UP"):
+        if net_snap.status in ("RESET", "WARMING_UP", "STALE"):
             checks.append(AlertConditionCheck(
                 alert_type="NETWORK_COLLECTOR_DEGRADED",
                 source="network_collector",

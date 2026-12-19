@@ -655,3 +655,9 @@
   background: var(--tone-bg);
   border: 1px solid var(--tone-border);
 }
+
+/* Rows that still belong to the previous filter. */
+.connections-table-container[aria-busy='true'] > *,
+.table-wrapper[aria-busy='true'] > * {
+  opacity: 0.55;
+}

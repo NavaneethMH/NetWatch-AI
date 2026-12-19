@@ -2,7 +2,7 @@ import sys
 sys.path.insert(0, r'c:\Users\navan\OneDrive\Desktop\NetWatch AI')
 
 import time
-import numpy as np
+import statistics
 from backend.collectors.latency import LatencyCollector
 from backend.schemas.latency import LatencySnapshot
 
@@ -28,13 +28,13 @@ def benchmark_latency_cadence():
     if len(probes) >= 3:
         # Disregard the initial warmup probe (index 0) and evaluate periodic start-to-start intervals
         periodic_timestamps = [p[0] for p in probes[1:]]
-        intervals = np.diff(periodic_timestamps)
+        intervals = [later - earlier for earlier, later in zip(periodic_timestamps, periodic_timestamps[1:])]
         print("\n--- Periodic Probe Interval Statistics (start-to-start) ---")
         print(f"  Recorded intervals (seconds): {[round(i, 3) for i in intervals]}")
-        print(f"  Min interval:    {np.min(intervals):.3f}s")
-        print(f"  Mean interval:   {np.mean(intervals):.3f}s")
-        print(f"  Median interval: {np.median(intervals):.3f}s")
-        print(f"  Max interval:    {np.max(intervals):.3f}s")
+        print(f"  Min interval:    {min(intervals):.3f}s")
+        print(f"  Mean interval:   {statistics.mean(intervals):.3f}s")
+        print(f"  Median interval: {statistics.median(intervals):.3f}s")
+        print(f"  Max interval:    {max(intervals):.3f}s")
 
 def test_unreachable_and_slow_probe():
     print("\n=== TESTING UNREACHABLE TARGET HANDLING ===")

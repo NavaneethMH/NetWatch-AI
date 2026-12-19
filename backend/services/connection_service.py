@@ -26,6 +26,8 @@ class ConnectionService:
 
     def __init__(self, register_with_collector: bool = True):
         self._lock = threading.RLock()
+        self._started_mono = time.monotonic()
+        self._last_scan_mono: Optional[float] = None
         # runtime_key -> ConnectionItem
         self._active_connections: Dict[str, ConnectionItem] = {}
         self._summary = ConnectionSummary()
@@ -46,6 +48,7 @@ class ConnectionService:
 
         with self._lock:
             self._last_scan_ts = scan_timestamp
+            self._last_scan_mono = time.monotonic()
             new_active_map: Dict[str, ConnectionItem] = {}
 
             tcp_count = 0
@@ -189,9 +192,13 @@ class ConnectionService:
             return list(self._active_connections.values()), self._last_scan_ts
 
     def get_summary(self) -> ConnectionSummary:
-        """Return the current lightweight connection summary."""
+        """Return the current lightweight connection summary, marked STALE when it is old."""
         with self._lock:
-            return self._summary
+            summary, scanned = self._summary, self._last_scan_mono
+        age = time.monotonic() - (self._started_mono if scanned is None else scanned)
+        if age > max(15.0, connection_collector.interval * 3):
+            return summary.model_copy(update={"status": "STALE", "error": connection_collector.last_error})
+        return summary.model_copy(update={"status": "WARMING_UP" if scanned is None else "LIVE"})
 
 
 # Global singleton instance

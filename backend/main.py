@@ -9,13 +9,15 @@ import os
 import sys
 
 from backend.core.config import settings
+from backend.core.dashboard import DASHBOARD_POLICY, dashboard_files, is_dashboard_path
+from backend.core.instance_lock import InstanceLock
 from backend.core.security import (
     build_auth_denied_response,
     request_is_authenticated,
     request_within_rate_limit,
 )
 from backend.api.auth import router as auth_router
-from backend.api.health import router as health_router
+from backend.api.health import router as health_router, supervisor
 from backend.api.system import router as system_router
 from backend.api.network import router as network_router
 from backend.api.latency import router as latency_router
@@ -26,6 +28,7 @@ from backend.api.devices import router as devices_router
 from backend.api.connections import router as connections_router
 from backend.api.protocols import router as protocols_router
 from backend.api.analytics import router as analytics_router
+from backend.database.session import engine
 from backend.services.storage_service import storage_worker
 from backend.collectors.latency import latency_collector
 from backend.collectors.device_discovery import device_discovery
@@ -47,6 +50,11 @@ _PUBLIC_PATHS = {
     "/favicon.ico",
 }
 
+_PUBLIC_HEALTH_PATHS = {"/api/health", "/api/health/ready"}
+
+# The built dashboard, when this process serves it. It holds no data or secrets.
+dashboard = dashboard_files() if settings.SERVE_DASHBOARD else None
+
 _DOCS_PREFIXES = ("/docs", "/redoc", "/openapi")
 
 # Paths that require operator (write) auth — protected by require_operator_auth at route level
@@ -62,7 +70,9 @@ _STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 def _is_public_path(path: str) -> bool:
     if path in _PUBLIC_PATHS:
         return True
-    if path == "/api/health" and settings.PUBLIC_HEALTH:
+    if path in _PUBLIC_HEALTH_PATHS and settings.PUBLIC_HEALTH:
+        return True
+    if dashboard is not None and is_dashboard_path(path):
         return True
     if path.startswith(_DOCS_PREFIXES):
         return bool(settings.ENABLE_DOCS)
@@ -94,47 +104,6 @@ def _is_auth_path(path: str) -> bool:
 # NetWatch is designed to scale horizontally by deploying separate instances per host,
 # NOT by spawning multiple workers on the same machine.
 # ==============================================================================
-PID_FILE = os.path.join(os.path.dirname(__file__), "netwatch.pid")
-
-def check_single_worker_environment():
-    """Detects active competing workers while safely handling stale PID files from crashes."""
-    current_pid = os.getpid()
-    if os.path.exists(PID_FILE):
-        try:
-            with open(PID_FILE, "r") as f:
-                content = f.read().strip()
-                existing_pid = int(content) if content else None
-
-            if existing_pid and existing_pid != current_pid:
-                import psutil
-                if psutil.pid_exists(existing_pid):
-                    # Check if process is still running Python/Uvicorn or is an unrelated recycled PID
-                    try:
-                        proc = psutil.Process(existing_pid)
-                        cmdline = " ".join(proc.cmdline())
-                        if "uvicorn" in cmdline.lower() or "python" in cmdline.lower():
-                            logger.warning(
-                                f"⚠️ MULTI-WORKER DETECTED! Another active NetWatch process (PID {existing_pid}) is running. "
-                                f"NetWatch strictly requires a SINGLE worker process. Multi-worker Uvicorn configurations "
-                                f"cause overlapping ticks, lock contention, and counter desynchronization."
-                            )
-                        else:
-                            # Stale PID: process exists but is an unrelated application that reused the OS PID
-                            logger.info(f"Overwriting stale PID file (PID {existing_pid} is no longer NetWatch).")
-                    except (psutil.NoSuchProcess, psutil.AccessDenied):
-                        logger.info(f"Overwriting stale PID file (PID {existing_pid} does not exist).")
-                else:
-                    # Dead process
-                    logger.info(f"Cleaned up stale PID file from previously terminated PID {existing_pid}.")
-        except Exception as e:
-            logger.debug(f"PID check exception (safely continuing): {e}")
-
-    try:
-        with open(PID_FILE, "w") as f:
-            f.write(str(current_pid))
-    except Exception as e:
-        logger.warning(f"Could not write PID file: {e}")
-
 _MIN_KEY_LENGTH = 20
 
 
@@ -155,6 +124,18 @@ def warn_about_weak_configuration() -> None:
             "the current defaults are 5, 10 and 25.",
             settings.ALERT_PACKET_LOSS_CLEAR, settings.ALERT_PACKET_LOSS_WARNING,
             settings.ALERT_PACKET_LOSS_CRITICAL,
+        )
+    if "onedrive" in settings.DATABASE_URL.lower():
+        logger.warning(
+            "The database is in a OneDrive folder. Syncing can lock it or copy it in the middle "
+            "of a write. Set NETWATCH_DATABASE_URL to a folder that is not synced."
+        )
+    if settings.SERVE_DASHBOARD and settings.SSL_CERTFILE and not any(
+        origin.startswith("https://") for origin in settings.CORS_ORIGINS
+    ):
+        logger.warning(
+            "HTTPS is on, but NETWATCH_CORS_ORIGINS has no https:// address. The live stream and "
+            "actions will be refused until it lists the address you open the dashboard at."
         )
     if os.getenv("NETWATCH_TRUST_PROXY", "").lower() in {"1", "true", "yes"} and not os.getenv(
         "NETWATCH_TRUSTED_PROXIES"
@@ -182,39 +163,44 @@ async def lifespan(app: FastAPI):
 
     warn_about_weak_configuration()
 
-    # Enforce single worker check with stale PID protection
-    check_single_worker_environment()
+    # Two processes on one database would interleave their samples, so a second one
+    # stops here, before it touches the database.
+    with InstanceLock():
+        async with _background_workers():
+            yield
 
+
+@asynccontextmanager
+async def _background_workers():
+    """Run every collector, and stop them all even if one fails to start."""
     # Capture asyncio event loop for thread-safe WebSocket broadcast
     loop = asyncio.get_running_loop()
     broadcaster.set_loop(loop)
 
-    # Startup: Start autonomous background workers
-    logger.info("Starting NetWatch autonomous storage and telemetry worker...")
-    storage_worker.start()
-    logger.info("Starting NetWatch latency probe collector...")
-    latency_collector.start()
-    logger.info("Starting NetWatch LAN device discovery worker...")
-    device_discovery.start()
-    logger.info("Starting NetWatch host active connection collector...")
-    connection_collector.start()
-    logger.info("Starting NetWatch packet and protocol analytics collector...")
-    packet_collector.start()
+    # Storage starts first because it prepares the database, and stops last so the
+    # final results of the others can still be saved.
+    workers = (storage_worker, latency_collector, device_discovery, connection_collector, packet_collector)
+    try:
+        for worker in workers:
+            logger.info("Starting %s...", type(worker).__name__)
+            worker.start()
+        supervisor.start()
+        yield
+    finally:
+        logger.info("Stopping NetWatch background workers...")
+        await asyncio.to_thread(_stop_workers, workers)
 
-    yield
 
-    # Shutdown: Cleanly stop all background workers then remove pid file
-    logger.info("Stopping NetWatch background workers...")
-    packet_collector.stop()
-    connection_collector.stop()
-    device_discovery.stop()
-    storage_worker.stop()
-    latency_collector.stop()
-    if os.path.exists(PID_FILE):
+def _stop_workers(workers) -> None:
+    supervisor.stop()
+    for worker in reversed(workers):
         try:
-            os.remove(PID_FILE)
+            worker.stop()
         except Exception:
-            pass
+            logger.exception("Error while stopping %s.", type(worker).__name__)
+    # Closing the last connection folds the write-ahead log into the database file.
+    engine.dispose()
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -318,7 +304,9 @@ async def security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
     # The docs page loads its own scripts and styles, so only framing is blocked.
     policy = "frame-ancestors 'none'"
-    if not _is_docs_path(request.url.path):
+    if dashboard is not None and is_dashboard_path(request.url.path):
+        policy = DASHBOARD_POLICY
+    elif not _is_docs_path(request.url.path):
         policy = f"default-src 'none'; {policy}"
         response.headers.setdefault("Cache-Control", "no-store")
     response.headers.setdefault("Content-Security-Policy", policy)
@@ -341,32 +329,12 @@ app.include_router(connections_router, prefix="/api", tags=["Active Connections"
 app.include_router(protocols_router, prefix="/api", tags=["Protocol Analytics"])
 app.include_router(analytics_router, prefix="/api", tags=["Historical Analytics"])
 app.include_router(websocket_router, tags=["WebSocket Telemetry"])
+# Last, because it answers every path the API did not.
+if dashboard is not None:
+    app.mount("/", dashboard, name="dashboard")
 
 if __name__ == "__main__":
-    import os
+    from backend.run import main
 
-    import uvicorn
-
-    # Single worker strictly enforced: workers=1. The in-process state backend
-    # (rate limits, tickets, sessions, lockouts) is not shared across workers.
-    # Optional TLS termination: set NETWATCH_SSL_CERTFILE and NETWATCH_SSL_KEYFILE.
-    tls_kwargs = {}
-    if settings.SSL_CERTFILE and settings.SSL_KEYFILE:
-        tls_kwargs = {
-            "ssl_certfile": settings.SSL_CERTFILE,
-            "ssl_keyfile": settings.SSL_KEYFILE,
-        }
-        logger.info("TLS enabled for the built-in Uvicorn launcher.")
-
-    is_dev = settings.ENVIRONMENT != "production"
-    uvicorn.run(
-        "backend.main:app",
-        host=os.getenv("NETWATCH_HOST", "127.0.0.1"),
-        port=int(os.getenv("NETWATCH_PORT", "8000")),
-        # Auto-reload is a development convenience only; never in production.
-        reload=is_dev,
-        workers=1,
-        proxy_headers=True,
-        forwarded_allow_ips=settings.TRUSTED_PROXIES,
-        **tls_kwargs,
-    )
+    # Auto-reload is a development convenience only; never in production.
+    main(reload=settings.ENVIRONMENT != "production")

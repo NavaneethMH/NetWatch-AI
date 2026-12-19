@@ -112,6 +112,13 @@ class HealthScoreService:
                 points=5,
                 observed_value="WARMING_UP"
             ))
+        elif net_snap.status == "STALE":
+            deductions.append(ScoreDeduction(
+                category="Network Collector",
+                reason="Network counters cannot be read",
+                points=10,
+                observed_value="STALE"
+            ))
         elif net_snap.status == "RESET":
             deductions.append(ScoreDeduction(
                 category="Network Collector",

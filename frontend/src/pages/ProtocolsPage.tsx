@@ -1,19 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { apiUrl } from '../utils/api';
-import { getAuthHeaders } from '../utils/auth';
-import { Activity, AlertCircle, AlertTriangle, KeyRound, Layers, PieChart, RefreshCw, ShieldCheck } from 'lucide-react';
-import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
-import type { LoadError } from '../utils/loadError';
+import React from 'react';
+import { useApiData } from '../hooks/useApiData';
+import { Activity, AlertCircle, AlertTriangle, Layers, PieChart, RefreshCw, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
-import { StateMessage } from '../components/ui/StateMessage';
+import { LoadFailure } from '../components/ui/LoadFailure';
 import type { 
   ProtocolSummary, 
   ProtocolWindowMetric, 
   ProtocolHistoryResponse 
 } from '../types/telemetry';
-import '../devices.css';
-import '../connections.css';
-import '../protocols.css';
 
 interface ProtocolsPageProps {
   protocolSummary?: ProtocolSummary | null;
@@ -27,43 +21,16 @@ function humanStatus(raw: string): string {
 }
 
 export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, onOpenAuth }) => {
-  const [currentMetric, setCurrentMetric] = useState<ProtocolWindowMetric | null>(null);
-  const [history, setHistory] = useState<ProtocolWindowMetric[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<LoadError | null>(null);
-
-  const fetchProtocolData = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const headers = getAuthHeaders();
-      const [curRes, histRes] = await Promise.all([
-        fetch(apiUrl('/api/protocols/current'), { headers, credentials: 'include' }),
-        fetch(apiUrl('/api/protocols/history?limit=30'), { headers, credentials: 'include' })
-      ]);
-
-      const cur = await readJsonOrThrow<ProtocolWindowMetric>(curRes);
-      const hist = await readJsonOrThrow<ProtocolHistoryResponse>(histRes);
-      setCurrentMetric(cur);
-      setHistory(hist.items);
-    } catch (err) {
-      setError(describeLoadError(err, 'protocol statistics'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchProtocolData();
-  }, [fetchProtocolData]);
-
-  // Periodic refresh every 4 seconds
-  useEffect(() => {
-    const timer = setInterval(() => {
-      fetchProtocolData();
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [fetchProtocolData]);
+  const current = useApiData<ProtocolWindowMetric>('/api/protocols/current', 'protocol statistics', 4000);
+  const past = useApiData<ProtocolHistoryResponse>('/api/protocols/history?limit=30', 'protocol statistics', 4000);
+  const currentMetric = current.data;
+  const history = past.data?.items ?? [];
+  const error = current.error ?? past.error;
+  const loading = current.isLoading || past.isLoading;
+  const fetchProtocolData = () => {
+    current.refresh();
+    past.refresh();
+  };
 
   const activeStatus = protocolSummary?.status || currentMetric?.status || 'WARMING_UP';
   const isLive = activeStatus === 'LIVE';
@@ -105,24 +72,7 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
 
       {error && !currentMetric ? (
         <div className="noc-card">
-          <StateMessage
-            icon={error.needsSignIn ? KeyRound : AlertCircle}
-            tone={error.needsSignIn ? 'info' : 'critical'}
-            title={error.title}
-            body={error.body}
-            details={error.needsSignIn ? undefined : error.details}
-            actions={
-              error.needsSignIn ? (
-                <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
-                  <KeyRound size={14} aria-hidden="true" /> Sign in
-                </button>
-              ) : (
-                <button type="button" className="noc-btn-secondary" onClick={() => fetchProtocolData()}>
-                  <RefreshCw size={14} aria-hidden="true" /> Try again
-                </button>
-              )
-            }
-          />
+          <LoadFailure error={error} onRetry={fetchProtocolData} onSignIn={onOpenAuth} />
         </div>
       ) : !currentMetric ? (
         <div className="noc-card noc-state" aria-busy="true">
@@ -150,6 +100,16 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
               Throughput, interfaces, latency, alerts, device discovery and connections keep working without it.
             </p>
           </div>
+        </div>
+      )}
+
+      {(activeStatus === 'STALE' || activeStatus === 'ERROR') && (
+        <div className="noc-notice tone-warning" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            Packet capture has stopped delivering data.{' '}
+            <span aria-hidden="true">{protocolSummary?.limitation_reason ?? currentMetric.error_message ?? ''}</span>
+          </span>
         </div>
       )}
 

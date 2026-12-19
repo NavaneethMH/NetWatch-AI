@@ -15,6 +15,9 @@ import os
 
 logger = logging.getLogger("netwatch.database")
 
+# How long a statement waits for another writer before it fails.
+SQLITE_BUSY_TIMEOUT_MS = 10_000
+
 _database_url = settings.DATABASE_URL
 try:
     _url = make_url(_database_url)
@@ -50,7 +53,7 @@ if IS_SQLITE:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA busy_timeout=10000")  # 10,000 ms
+        cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
         cursor.close()
 else:
     logger.info(

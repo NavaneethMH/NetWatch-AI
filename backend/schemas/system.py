@@ -14,13 +14,13 @@ class CpuMetrics(BaseModel):
     core_count_physical: Optional[int] = Field(None, description="Number of physical CPU cores")
 
 class MemoryMetrics(BaseModel):
-    usage_percent: float = Field(..., description="RAM utilization percentage")
+    usage_percent: Optional[float] = Field(None, description="RAM utilization percentage, null when it could not be read")
     total_bytes: int = Field(..., description="Total physical RAM in bytes")
     used_bytes: int = Field(..., description="Used physical RAM in bytes")
     available_bytes: int = Field(..., description="Available physical RAM in bytes")
 
 class DiskMetrics(BaseModel):
-    usage_percent: float = Field(..., description="Root/primary drive disk utilization percentage")
+    usage_percent: Optional[float] = Field(None, description="Root/primary drive disk utilization percentage, null when it could not be read")
     total_bytes: int = Field(..., description="Total disk capacity in bytes")
     used_bytes: int = Field(..., description="Used disk capacity in bytes")
     free_bytes: int = Field(..., description="Free disk capacity in bytes")
