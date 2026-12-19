@@ -7,10 +7,13 @@ import time
 import threading
 from typing import Dict, Optional, Tuple, List
 from datetime import datetime, timezone
+import logging
 from backend.schemas.network import (
     NetworkThroughputResponse,
     InterfaceThroughput
 )
+
+logger = logging.getLogger("netwatch.collectors.network")
 
 def get_utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -48,6 +51,10 @@ class NetworkCollector:
         # Per-interface throughput list
         self._interfaces_throughput: List[InterfaceThroughput] = []
 
+        # When counters were last read, and whether reading them is failing now.
+        self._last_read_mono: float = time.monotonic()
+        self._read_failing: bool = False
+
         # Background sampling thread
         self._sampler_thread = threading.Thread(target=self._background_sampler, daemon=True)
         self._sampler_thread.start()
@@ -60,11 +67,16 @@ class NetworkCollector:
         try:
             per_nic = psutil.net_io_counters(pernic=True)
             nic_stats = psutil.net_if_stats()
-        except Exception:
+            if not per_nic:
+                raise RuntimeError("the system reported no network adapters")
+        except Exception as e:
+            if not self._read_failing:
+                logger.error("Network counters could not be read: %s", e)
+            self._read_failing = True
             return
-
-        if not per_nic:
-            return
+        if self._read_failing:
+            logger.info("Network counters are readable again.")
+            self._read_failing = False
 
         # 2. Derive aggregate sums directly from pernic=True for absolute consistency
         current_bytes_recv = sum(c.bytes_recv for c in per_nic.values())
@@ -77,6 +89,7 @@ class NetworkCollector:
             self._bytes_sent_total = current_bytes_sent
             self._packets_recv_total = current_pkts_recv
             self._packets_sent_total = current_pkts_sent
+            self._last_read_mono = now_mono
 
             # Compute aggregate throughput if previous snapshot exists
             if self._prev_aggregate_mono is not None and self._prev_aggregate_bytes_recv is not None:
@@ -150,22 +163,28 @@ class NetworkCollector:
             try:
                 self._sample_once()
             except Exception:
-                pass
+                logger.exception("Unexpected error while sampling network counters.")
 
     def collect(self) -> NetworkThroughputResponse:
         with self._lock:
+            # An old rate must not be shown as the current one.
+            is_stale = time.monotonic() - self._last_read_mono > max(10.0, self.sample_interval * 5)
+            is_ready = self._is_ready and not is_stale
             return NetworkThroughputResponse(
                 timestamp=time.time(),
                 timestamp_iso=get_utc_iso(),
-                status=self._last_status,
-                download_mbps=self._download_mbps if self._is_ready else None,
-                upload_mbps=self._upload_mbps if self._is_ready else None,
+                status="STALE" if is_stale else self._last_status,
+                download_mbps=self._download_mbps if is_ready else None,
+                upload_mbps=self._upload_mbps if is_ready else None,
                 bytes_recv_total=self._bytes_recv_total,
                 bytes_sent_total=self._bytes_sent_total,
                 packets_recv_total=self._packets_recv_total,
                 packets_sent_total=self._packets_sent_total,
                 sample_interval_seconds=self._last_elapsed,
-                interfaces=list(self._interfaces_throughput)
+                interfaces=[
+                    i.model_copy(update={"download_mbps": None, "upload_mbps": None})
+                    for i in self._interfaces_throughput
+                ] if is_stale else list(self._interfaces_throughput)
             )
 
 # Global singleton network throughput collector

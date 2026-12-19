@@ -29,6 +29,11 @@ from backend.detection.tcp_activity import TcpEvent
 
 logger = logging.getLogger("netwatch.collectors.packets")
 
+# How often a running capture checks that it is still on the active adapter.
+_INTERFACE_CHECK_SECONDS = 30.0
+# Failed reads in a row (about 5 ms apart) before a capture is reopened.
+_MAX_READ_ERRORS = 200
+
 
 @dataclass
 class PacketMetadata:
@@ -350,43 +355,72 @@ class PacketCollector:
         logger.info("PacketCollector stopped.")
 
     def _run_collector_loop(self) -> None:
-        """Lifecycle loop: manages capture attempt, window timers, and graceful degradation."""
+        """Keeps capture running: after any failure it waits one window and starts over."""
         while not self._stop_event.is_set():
-            iface_name, host_ip = self._detect_active_interface()
-            self.current_interface = iface_name
-            self.current_ip = host_ip
-
-            if not iface_name or not host_ip:
-                self.status = "INTERFACE_UNAVAILABLE"
-                self.limitation_reason = "No active network interface with IP address found."
-                self._emit_idle_window()
-                self._stop_event.wait(timeout=self.window_seconds)
-                continue
-
-            # 1. Attempt raw socket (Windows Administrator)
-            raw_sock = self._try_open_raw_socket(host_ip)
-            if raw_sock is not None:
-                self.status = "LIVE"
-                self.limitation_reason = None
-                self._run_live_capture(raw_sock)
-                continue
-
-            # 2. Attempt Scapy/Npcap L2 socket (Standard User or Administrator with Npcap)
-            pcap_sock = self._try_open_pcap_socket(iface_name, host_ip)
-            if pcap_sock is not None:
-                self.status = "LIVE"
-                self.limitation_reason = None
-                self._run_pcap_capture(pcap_sock)
-                continue
-
-            # 3. Capture permission or driver unavailable
-            self.status = "PERMISSION_REQUIRED"
-            self.limitation_reason = (
-                "Packet capture requires Npcap or Administrator privileges on Windows. "
-                "All other NetWatch monitoring features remain fully functional."
-            )
-            self._emit_idle_window()
+            try:
+                self._capture_once()
+            except Exception as e:
+                logger.error(f"Packet capture failed; retrying: {e}", exc_info=True)
+                self.status = "ERROR"
+                self.limitation_reason = "Packet capture stopped unexpectedly and is being restarted."
+                self._emit_window()
             self._stop_event.wait(timeout=self.window_seconds)
+
+    def _emit_window(self) -> None:
+        """Hands the finished window over. A storage problem must not stop the capture."""
+        win = self.finalize_current_window()
+        if self._callback:
+            try:
+                self._callback(win)
+            except Exception as e:
+                logger.error(f"Error in packet window callback: {e}", exc_info=True)
+
+    def _interface_changed(self) -> bool:
+        """True once the adapter or address the capture was opened on is no longer active.
+
+        A capture on an old adapter raises no error. It just never sees another packet.
+        """
+        _, host_ip = self._detect_active_interface()
+        if host_ip == self.current_ip:
+            return False
+        logger.info("Active network address changed. Reopening packet capture.")
+        return True
+
+    def _capture_once(self) -> None:
+        """Opens the best capture available and reads from it until it ends."""
+        iface_name, host_ip = self._detect_active_interface()
+        self.current_interface = iface_name
+        self.current_ip = host_ip
+
+        if not iface_name or not host_ip:
+            self.status = "INTERFACE_UNAVAILABLE"
+            self.limitation_reason = "No active network interface with IP address found."
+            self._emit_window()
+            return
+
+        # 1. Attempt raw socket (Windows Administrator)
+        raw_sock = self._try_open_raw_socket(host_ip)
+        if raw_sock is not None:
+            self.status = "LIVE"
+            self.limitation_reason = None
+            self._run_live_capture(raw_sock)
+            return
+
+        # 2. Attempt Scapy/Npcap L2 socket (Standard User or Administrator with Npcap)
+        pcap_sock = self._try_open_pcap_socket(iface_name, host_ip)
+        if pcap_sock is not None:
+            self.status = "LIVE"
+            self.limitation_reason = None
+            self._run_pcap_capture(pcap_sock)
+            return
+
+        # 3. Capture permission or driver unavailable
+        self.status = "PERMISSION_REQUIRED"
+        self.limitation_reason = (
+            "Packet capture requires Npcap or Administrator privileges on Windows. "
+            "All other NetWatch monitoring features remain fully functional."
+        )
+        self._emit_window()
 
     def _try_open_raw_socket(self, host_ip: str) -> Optional[socket.socket]:
         """Attempts to open native Windows raw socket with SIO_RCVALL."""
@@ -464,6 +498,8 @@ class PacketCollector:
         """Reads packets from Npcap/Scapy L2 socket non-blockingly."""
         logger.info(f"Packet capture LIVE via Npcap on {self.current_interface} ({self.current_ip}).")
         last_emit = time.time()
+        next_check = time.monotonic() + _INTERFACE_CHECK_SECONDS
+        errors = 0
 
         try:
             while not self._stop_event.is_set():
@@ -482,9 +518,13 @@ class PacketCollector:
                             had_data = True
                             meta = self._decode_ethernet_frame(bytes(pkt_data))
                             self.record_packet(meta)
+                    errors = 0
                 except Exception as ex:
                     logger.debug(f"Pcap packet recv exception: {ex}")
                     had_data = False
+                    errors += 1
+                    if errors >= _MAX_READ_ERRORS:
+                        raise RuntimeError(f"reading from the adapter keeps failing: {ex}") from ex
 
                 if not had_data:
                     # Sleep slightly to avoid pegging CPU when idle
@@ -492,10 +532,12 @@ class PacketCollector:
 
                 now = time.time()
                 if now - last_emit >= self.window_seconds:
-                    win = self.finalize_current_window()
-                    if self._callback:
-                        self._callback(win)
+                    self._emit_window()
                     last_emit = now
+                    if time.monotonic() >= next_check:
+                        if self._interface_changed():
+                            return
+                        next_check = time.monotonic() + _INTERFACE_CHECK_SECONDS
 
         finally:
             try:
@@ -507,6 +549,7 @@ class PacketCollector:
         """Reads packets in small time blocks until stopped or error."""
         logger.info(f"Packet capture LIVE on {self.current_interface} ({self.current_ip}).")
         last_emit = time.time()
+        next_check = time.monotonic() + _INTERFACE_CHECK_SECONDS
 
         try:
             while not self._stop_event.is_set():
@@ -516,16 +559,15 @@ class PacketCollector:
                     self.record_packet(meta)
                 except socket.timeout:
                     pass
-                except Exception as ex:
-                    logger.error(f"Error during raw packet receive: {ex}")
-                    break
 
                 now = time.time()
                 if now - last_emit >= self.window_seconds:
-                    win = self.finalize_current_window()
-                    if self._callback:
-                        self._callback(win)
+                    self._emit_window()
                     last_emit = now
+                    if time.monotonic() >= next_check:
+                        if self._interface_changed():
+                            return
+                        next_check = time.monotonic() + _INTERFACE_CHECK_SECONDS
 
         finally:
             try:
@@ -533,12 +575,6 @@ class PacketCollector:
             except Exception:
                 pass
             raw_sock.close()
-
-    def _emit_idle_window(self) -> None:
-        """Emits an aggregated window record when capture is not LIVE."""
-        win = self.finalize_current_window()
-        if self._callback:
-            self._callback(win)
 
 
 # Global singleton collector

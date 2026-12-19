@@ -36,10 +36,6 @@ class SystemMetricModel(Base):
     collector_status = Column(String(20), nullable=False, default="OK")
     unavailable_fields = Column(Text, nullable=True)  # JSON-encoded string if any
 
-    __table_args__ = (
-        Index("ix_system_metrics_ts", "timestamp"),
-    )
-
 class NetworkMetricModel(Base):
     __tablename__ = "network_metrics"
 
@@ -59,10 +55,6 @@ class NetworkMetricModel(Base):
     
     elapsed_seconds = Column(Float, nullable=True)
 
-    __table_args__ = (
-        Index("ix_network_metrics_ts", "timestamp"),
-    )
-
 class InterfaceMetricModel(Base):
     __tablename__ = "interface_metrics"
 
@@ -71,7 +63,7 @@ class InterfaceMetricModel(Base):
     timestamp = Column(Float, nullable=False, index=True)
     timestamp_utc = Column(String(32), nullable=False)
     
-    interface_name = Column(String(64), nullable=False, index=True)
+    interface_name = Column(String(64), nullable=False)  # indexed with timestamp below
     is_up = Column(Boolean, nullable=False, default=False)
     
     download_mbps = Column(Float, nullable=True)  # Null if WARMING_UP or RESET
@@ -100,7 +92,7 @@ class LatencyMetricModel(Base):
     timestamp = Column(Float, nullable=False, index=True)
     timestamp_utc = Column(String(32), nullable=False)
     
-    target = Column(String(128), nullable=False, index=True)
+    target = Column(String(128), nullable=False)  # indexed with timestamp below
     status = Column(String(20), nullable=False, default="UNREACHABLE")  # LIVE, PARTIAL, UNREACHABLE, ERROR
     is_reachable = Column(Boolean, nullable=False, default=False)
     
@@ -198,7 +190,7 @@ class ProtocolMetricModel(Base):
     window_id = Column(String(36), nullable=False, unique=True, index=True)
     timestamp = Column(Float, nullable=False, index=True)
     timestamp_utc = Column(String(32), nullable=False)
-    interface = Column(String(64), nullable=True, index=True)
+    interface = Column(String(64), nullable=True)  # indexed with timestamp below
     status = Column(String(32), nullable=False, default="LIVE", index=True)  # LIVE, WARMING_UP, PERMISSION_REQUIRED, INTERFACE_UNAVAILABLE, ERROR, STOPPED
 
     window_duration_seconds = Column(Float, nullable=False, default=2.0)

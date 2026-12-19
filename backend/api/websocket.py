@@ -21,6 +21,7 @@ from backend.collectors.latency import latency_collector
 from backend.services.alert_service import alert_service
 from backend.services.health_score_service import health_score_service
 from datetime import datetime, timezone
+import asyncio
 import logging
 
 logger = logging.getLogger("netwatch.ws")
@@ -82,6 +83,25 @@ def _authorize_handshake(websocket: WebSocket) -> Optional[AccessGrant]:
     return None
 
 
+def _bootstrap_snapshot() -> dict:
+    """First snapshot for a client that connects before the first sample."""
+    sys_snap = system_service.get_current_system_telemetry()
+    net_snap = network_service.get_current_network_throughput()
+    lat_snap = latency_collector.collect()
+    alert_summary = alert_service.get_summary()
+    health_score = health_score_service.calculate_score(sys_snap, net_snap, lat_snap, alert_summary)
+    return {
+        "type": "snapshot",
+        "sample_id": "initial-bootstrap",
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "system": sys_snap.model_dump(),
+        "network": net_snap.model_dump(),
+        "latency": lat_snap.model_dump(),
+        "health_score": health_score.model_dump(),
+        "alerts_summary": alert_summary.model_dump(),
+    }
+
+
 @router.websocket("/ws/telemetry")
 async def websocket_telemetry_endpoint(websocket: WebSocket):
     """Real-time live telemetry stream.
@@ -105,22 +125,13 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
         if latest:
             snapshot_payload = dict(latest)
             snapshot_payload["type"] = "snapshot"
+            # If sampling has stopped, the client must not take this for fresh data.
+            snapshot_payload["age_seconds"] = round(
+                broadcaster.latest_age_seconds() + latest.get("age_seconds", 0.0), 1
+            )
         else:
-            sys_snap = system_service.get_current_system_telemetry()
-            net_snap = network_service.get_current_network_throughput()
-            lat_snap = latency_collector.collect()
-            alert_summary = alert_service.get_summary()
-            health_score = health_score_service.calculate_score(sys_snap, net_snap, lat_snap, alert_summary)
-            snapshot_payload = {
-                "type": "snapshot",
-                "sample_id": "initial-bootstrap",
-                "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "system": sys_snap.model_dump(),
-                "network": net_snap.model_dump(),
-                "latency": lat_snap.model_dump(),
-                "health_score": health_score.model_dump(),
-                "alerts_summary": alert_summary.model_dump()
-            }
+            # Reads the host and the database, so keep it off the event loop.
+            snapshot_payload = await asyncio.to_thread(_bootstrap_snapshot)
         # Building the snapshot can take a moment; do not send it after a sign-out.
         if broadcaster.is_registered(websocket):
             await websocket.send_json(snapshot_payload)

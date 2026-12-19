@@ -30,15 +30,15 @@ NetWatch AI is a production-conscious, low-overhead network monitoring system en
 ## Getting Started
 
 ### Quick Start (Windows)
-Double-click [`start_servers.bat`](file:///c:/Users/navan/OneDrive/Desktop/NetWatch%20AI/start_servers.bat) or run:
+Double-click [`start_servers.bat`](start_servers.bat) or run:
 ```cmd
 start_servers.bat
 ```
 This automatically boots both the FastAPI backend and Vite frontend dev servers in dedicated windows.
 
 ### 1. Prerequisites
-- Python 3.11+
-- Node.js 18+ & npm
+- Python 3.12
+- Node.js 22 & npm
 - *(Optional on Windows)* [Npcap](https://npcap.com/) for raw packet capture.
 
 ### 2. Backend Setup
@@ -51,7 +51,7 @@ python -m venv venv
 source venv/bin/activate
 
 # Install dependencies
-pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt -c backend/constraints.txt
 
 # Create backend/.env with a generated operator key (required: auth is fail-closed)
 python -c "import secrets; open('backend/.env','a',encoding='utf-8').write('NETWATCH_API_KEY=' + secrets.token_urlsafe(32) + '\n')"
@@ -65,7 +65,7 @@ The generated key is printed nowhere by that command; read it back from `backend
 ### 3. Frontend Setup
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 Open `http://localhost:5173` in your browser.
@@ -77,16 +77,22 @@ server proxies `/api` and `/ws` to the backend. Add that origin to
 any origin not listed there are refused. Set `NETWATCH_HOST=0.0.0.0` only if
 other machines must call the API directly.
 
+### Production
+
+`run_production.bat` serves the API and the built dashboard from one process, with HTTPS when a certificate is set. Installation, certificates, backups, updates and rollback are in the [deployment guide](docs/DEPLOYMENT.md). How the parts fit together is in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ### 4. Running Tests
 ```bash
-pip install -r backend/requirements-dev.txt
+pip install -r backend/requirements-dev.txt -c backend/constraints.txt
 python -m pytest backend/tests
 
 cd frontend
 npm run lint
-npm run build   # includes the TypeScript type-check
+npm test
+npm run build      # includes the TypeScript type-check
+npm run test:e2e   # needs the build and Microsoft Edge
 ```
-The same checks run in GitHub Actions on every push to `main` and on pull requests.
+The same checks run in GitHub Actions on every push to `main` and on pull requests. See [TESTING.md](docs/TESTING.md).
 
 ---
 
@@ -94,11 +100,11 @@ The same checks run in GitHub Actions on every push to `main` and on pull reques
 
 Environment variables can be set directly, via deployment scripts, or through a local `backend/.env` file (the backend loads `backend/.env`, not the repository root; see [`.env.example`](.env.example) for the template). Real process environment variables always take precedence over the file.
 
-> **Security model — fail-closed.** Authentication is enforced in every environment. If `NETWATCH_API_KEY` is unset, all API requests and WebSocket connections are denied (HTTP 403). There is no development bypass. Only `/` and the minimal liveness probe `/api/health` are public by default; API docs (`/docs`, `/redoc`, `/openapi.json`) are public only when `NETWATCH_ENABLE_DOCS` is enabled, and are off by default in production.
+> **Security model — fail-closed.** Authentication is enforced in every environment. If `NETWATCH_API_KEY` is unset, all API requests and WebSocket connections are denied (HTTP 403). There is no development bypass. Only the dashboard files and the minimal probes `/api/health` and `/api/health/ready` are public by default; API docs (`/docs`, `/redoc`, `/openapi.json`) are public only when `NETWATCH_ENABLE_DOCS` is enabled, and are off by default in production.
 
 The operator key is exchanged once for a signed, `HttpOnly` session cookie (`POST /api/auth/session`). JavaScript never reads or stores the key. Sessions are tracked server-side, so `DELETE /api/auth/session` revokes the exact session and `POST /api/auth/logout-all` invalidates every outstanding session immediately. Both also close the live WebSockets those sessions opened, and a WebSocket closes when its session expires. The live WebSocket authenticates with that cookie on same-origin handshakes, or with a short-lived, single-use ticket (`POST /api/auth/ws-ticket`) that is passed as `?ticket=`. The raw key is never placed in a URL, so it cannot leak through proxy or access logs. Non-browser clients may still send the `X-NetWatch-Key` header directly.
 
-Optional hardening: set `NETWATCH_TOTP_SECRET` to require an RFC 6238 one-time code for browser logins (generate one with `python -c "from backend.core.totp import generate_secret; print(generate_secret())"`), and set `NETWATCH_REDIS_URL` when running more than one process so rate limits, tickets, session revocation, and lockouts are shared. Without Redis these stores are in-process and therefore single-worker only.
+Optional hardening: set `NETWATCH_TOTP_SECRET` to require an RFC 6238 one-time code for browser logins (generate one with `python -c "from backend.core.totp import generate_secret; print(generate_secret())"`), and set `NETWATCH_REDIS_URL` (needs `pip install redis`) to keep sign-ins, rate limits and lockouts across restarts. NetWatch always runs as one process per database.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -109,11 +115,13 @@ Optional hardening: set `NETWATCH_TOTP_SECRET` to require an RFC 6238 one-time c
 | `NETWATCH_LOGIN_MAX_ATTEMPTS` | `5` | Failed browser logins before a temporary lockout. A browser that has signed in before is counted on its own; all others are counted per client IP. |
 | `NETWATCH_LOGIN_LOCKOUT_SECONDS` | `900` | Lockout duration in seconds. |
 | `NETWATCH_LOGIN_GLOBAL_MAX_ATTEMPTS` | `0` | Optional failed-login cap across all IPs (`0` disables it). Browsers that have signed in before are exempt. |
-| `NETWATCH_REDIS_URL` | *(empty)* | Redis URL for shared rate-limit/ticket/session/lockout state. Required for multi-process deployments; falls back to in-memory (single-process) if unreachable. |
+| `NETWATCH_REDIS_URL` | *(empty)* | Optional Redis URL, so sign-ins, rate limits and lockouts survive a restart. Falls back to memory if unreachable. |
 | `NETWATCH_ENABLE_DOCS` | on in dev, off in production | Serve `/docs`, `/redoc`, and `/openapi.json`. Disabled docs return 404. |
-| `NETWATCH_PUBLIC_HEALTH` | `true` | Expose the minimal `/api/health` probe without authentication. Detailed diagnostics at `/api/health/detailed` always require auth. |
-| `NETWATCH_DATABASE_URL` | `sqlite:///backend/database/netwatch.db` | SQLAlchemy database URL. SQLite is the supported single-node default; analytics/retention helpers currently require SQLite. |
-| `NETWATCH_SSL_CERTFILE` / `NETWATCH_SSL_KEYFILE` | *(empty)* | Enable TLS on the built-in launcher when both are set. |
+| `NETWATCH_SERVE_DASHBOARD` | off in dev, on in production | Serve the built dashboard from `frontend/dist`. |
+| `NETWATCH_PUBLIC_HEALTH` | `true` | Expose the minimal `/api/health` and `/api/health/ready` probes without authentication. Detailed diagnostics at `/api/health/detailed` always require auth. |
+| `NETWATCH_DATABASE_URL` | `sqlite:///backend/database/netwatch.db` | SQLAlchemy database URL. SQLite is the supported single-node default; analytics/retention helpers currently require SQLite. Keep it out of synced folders such as OneDrive. |
+| `TELEMETRY_RETENTION_DAYS` | `7` | Days of samples to keep. Alerts and devices are always kept. |
+| `NETWATCH_SSL_CERTFILE` / `NETWATCH_SSL_KEYFILE` | *(empty)* | Enable TLS on the built-in launcher. Setting only one stops the start. |
 | `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. Credentialed requests require explicit origins. |
 | `NETWATCH_SESSION_TTL` | `28800` | Session cookie lifetime in seconds (8 hours). |
 | `NETWATCH_COOKIE_SAMESITE` | `strict` | Session cookie `SameSite` policy: `strict`, `lax`, or `none`. Use `none` only with HTTPS and `NETWATCH_COOKIE_SECURE=true`. |

@@ -7,7 +7,7 @@
  * short-lived, single-use tickets instead of placing the key in the URL, keeping
  * secrets out of proxy logs, browser history, and referrer headers.
  */
-import { apiUrl } from './api';
+import { apiFetch } from './api';
 
 export type AuthMethod = 'cookie' | 'header' | null;
 
@@ -29,6 +29,10 @@ const UNAUTHENTICATED: SessionStatus = {
   expiresIn: null,
   mfaRequired: null,
 };
+
+/** Fires "change" after signing in or out, so pages can load what they may now see. */
+export const sessionEvents = new EventTarget();
+const sessionChanged = () => sessionEvents.dispatchEvent(new Event('change'));
 
 export class AuthError extends Error {
   status: number;
@@ -67,25 +71,23 @@ export async function loginWithKey(key: string, totpCode?: string): Promise<Sess
   const body: Record<string, string> = { api_key: key.trim() };
   const code = totpCode?.replace(/\s+/g, '');
   if (code) body.totp_code = code;
-  const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+  const res = await apiFetch(SESSION_ENDPOINT, {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
     throw new AuthError(await readDetail(res), res.status);
   }
-  return sessionStatusFrom(await res.json());
+  const status = sessionStatusFrom(await res.json());
+  sessionChanged();
+  return status;
 }
 
 /** Check whether the browser currently holds a valid session cookie. */
 export async function checkSession(): Promise<SessionStatus> {
   try {
-    const res = await fetch(apiUrl(SESSION_ENDPOINT), {
-      method: 'GET',
-      credentials: 'include',
-    });
+    const res = await apiFetch(SESSION_ENDPOINT);
     if (!res.ok) return UNAUTHENTICATED;
     return sessionStatusFrom(await res.json());
   } catch {
@@ -98,9 +100,8 @@ export async function checkSession(): Promise<SessionStatus> {
  * The explicit header is authoritative, so this works even while logged in.
  */
 export async function checkKey(key: string): Promise<SessionStatus> {
-  const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+  const res = await apiFetch(SESSION_ENDPOINT, {
     method: 'GET',
-    credentials: 'include',
     headers: { 'X-NetWatch-Key': key.trim() },
   });
   if (!res.ok) {
@@ -114,13 +115,13 @@ export async function checkKey(key: string): Promise<SessionStatus> {
  * the session is then still usable, so the UI must not claim otherwise.
  */
 export async function logout(): Promise<void> {
-  const res = await fetch(apiUrl(SESSION_ENDPOINT), {
+  const res = await apiFetch(SESSION_ENDPOINT, {
     method: 'DELETE',
-    credentials: 'include',
   });
   if (!res.ok) {
     throw new AuthError(await readDetail(res), res.status);
   }
+  sessionChanged();
 }
 
 /**
@@ -128,13 +129,13 @@ export async function logout(): Promise<void> {
  * including this one. Throws AuthError when the server refuses.
  */
 export async function logoutAll(): Promise<void> {
-  const res = await fetch(apiUrl('/api/auth/logout-all'), {
+  const res = await apiFetch('/api/auth/logout-all', {
     method: 'POST',
-    credentials: 'include',
   });
   if (!res.ok) {
     throw new AuthError(await readDetail(res), res.status);
   }
+  sessionChanged();
 }
 
 export interface WsTicketResult {
@@ -151,9 +152,8 @@ export interface WsTicketResult {
  */
 export async function requestWsTicket(): Promise<WsTicketResult> {
   try {
-    const res = await fetch(apiUrl(WS_TICKET_ENDPOINT), {
+    const res = await apiFetch(WS_TICKET_ENDPOINT, {
       method: 'POST',
-      credentials: 'include',
     });
     if (res.status === 401 || res.status === 403) return { ticket: null, problem: 'auth' };
     if (!res.ok) return { ticket: null, problem: 'unreachable' };
@@ -164,15 +164,4 @@ export async function requestWsTicket(): Promise<WsTicketResult> {
   } catch {
     return { ticket: null, problem: 'unreachable' };
   }
-}
-
-/**
- * Kept for backwards compatibility with page-level fetches.
- *
- * Authentication now rides on the HttpOnly cookie, so no custom headers are
- * required; browsers attach same-origin cookies automatically. Cross-origin
- * deployments must enable credentialed CORS and send `credentials: 'include'`.
- */
-export function getAuthHeaders(): HeadersInit {
-  return {};
 }

@@ -1,8 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import type { AlertDayCount } from '../../types/telemetry';
-import { apiUrl } from '../../utils/api';
-import { getAuthHeaders } from '../../utils/auth';
-import { describeLoadError, readJsonOrThrow } from '../../utils/loadError';
+import { useApiData } from '../../hooks/useApiData';
 import { SEVERITY_LABEL } from '../../utils/severity';
 import type { SeverityLevel } from '../../utils/severity';
 
@@ -30,32 +28,11 @@ const describeDay = (d: AlertDayCount) => {
 
 /** Alerts opened per day for the last week, stacked by severity. */
 export const AlertTrend: React.FC = () => {
-  const [days, setDays] = useState<AlertDayCount[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch(apiUrl(`/api/alerts/trend?days=${DAYS}`), {
-          headers: getAuthHeaders(),
-          credentials: 'include',
-        });
-        const data = await readJsonOrThrow<{ items: AlertDayCount[] }>(res);
-        if (cancelled) return;
-        setDays(data.items);
-        setProblem(null);
-      } catch (e) {
-        if (!cancelled) setProblem(describeLoadError(e, 'the alert history').title);
-      }
-    };
-    void load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, []);
+  const { data, error } = useApiData<{ items: AlertDayCount[] }>(
+    `/api/alerts/trend?days=${DAYS}`, 'the alert history', REFRESH_MS,
+  );
+  const days = data?.items ?? null;
+  const problem = error?.title ?? null;
 
   const peak = Math.max(1, ...(days ?? []).map(total));
   const sum = (days ?? []).reduce((n, d) => n + total(d), 0);

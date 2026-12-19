@@ -35,6 +35,8 @@ class ConnectionListResponse(BaseModel):
 
 class ConnectionSummary(BaseModel):
     """Lightweight summary of active connections for WebSocket broadcasting and dashboard KPIs."""
+    status: str = "WARMING_UP"  # LIVE, WARMING_UP, or STALE when recent scans failed
+    error: Optional[str] = None  # why scans are failing, when STALE
     total: int = 0
     tcp: int = 0
     udp: int = 0

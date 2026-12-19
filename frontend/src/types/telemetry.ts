@@ -26,14 +26,16 @@ export interface CpuMetrics {
 }
 
 export interface MemoryMetrics {
-  usage_percent: number;
+  /** Null when it could not be read. */
+  usage_percent: number | null;
   total_bytes: number;
   used_bytes: number;
   available_bytes: number;
 }
 
 export interface DiskMetrics {
-  usage_percent: number;
+  /** Null when it could not be read. */
+  usage_percent: number | null;
   total_bytes: number;
   used_bytes: number;
   free_bytes: number;
@@ -79,7 +81,7 @@ export interface InterfaceThroughput {
 export interface NetworkThroughput {
   timestamp: number;
   timestamp_iso: string;
-  status: 'LIVE' | 'WARMING_UP' | 'RESET';
+  status: 'LIVE' | 'WARMING_UP' | 'RESET' | 'STALE';
   download_mbps: number | null;
   upload_mbps: number | null;
   bytes_recv_total: number;
@@ -241,13 +243,20 @@ export interface WebSocketTelemetryMessage {
   devices?: DeviceSummary;
   connections?: ConnectionSummary;
   protocols?: ProtocolSummary;
+  /** False when this sample could not be saved. */
+  storage_ok?: boolean;
+  /** How old the sample was when the server sent it. */
+  age_seconds?: number;
 }
 
 
 export type ConnectionState = 'CONNECTING' | 'LIVE' | 'DELAYED' | 'OFFLINE';
 
-/** Why the live stream is down: not signed in, or the backend cannot be reached. */
-export type ConnectionIssue = 'auth' | 'unreachable' | null;
+/**
+ * Why the live stream is down: not signed in, the backend cannot be reached, or it
+ * answers but has stopped sending new samples.
+ */
+export type ConnectionIssue = 'auth' | 'unreachable' | 'stalled' | null;
 
 /** Short rolling histories for the overview sparklines (oldest first). */
 export interface MetricHistory {
@@ -332,6 +341,9 @@ export interface ConnectionListResponse {
 }
 
 export interface ConnectionSummary {
+  /** STALE when recent scans failed; the counts are then from the last good one. */
+  status?: 'WARMING_UP' | 'LIVE' | 'STALE';
+  error?: string | null;
   total: number;
   tcp: number;
   udp: number;

@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 import asyncio
 import logging
 import json
+import time
 from backend.core.config import settings
 
 logger = logging.getLogger("netwatch.broadcaster")
@@ -48,6 +49,7 @@ class TelemetryBroadcaster:
         self._lock = asyncio.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._latest_payload: Optional[Dict[str, Any]] = None
+        self._latest_mono: float = 0.0
         self.max_clients = max_clients if max_clients is not None else settings.WS_MAX_CLIENTS
 
     def set_loop(self, loop: asyncio.AbstractEventLoop):
@@ -56,9 +58,14 @@ class TelemetryBroadcaster:
     def set_latest_payload(self, payload: Dict[str, Any]):
         """Caches the latest real persisted sample payload."""
         self._latest_payload = payload
+        self._latest_mono = time.monotonic()
 
     def get_latest_payload(self) -> Optional[Dict[str, Any]]:
         return self._latest_payload
+
+    def latest_age_seconds(self) -> float:
+        """Seconds since the cached payload was sampled."""
+        return round(max(0.0, time.monotonic() - self._latest_mono), 1)
 
     async def connect(self, websocket: WebSocket, is_authorized: Callable[[], bool]) -> bool:
         """Atomically checks capacity and registers websocket client.

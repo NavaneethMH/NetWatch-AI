@@ -58,6 +58,7 @@ class ScanResult:
     duration_seconds: float = 0.0
     limitation: Optional[str] = None
     error: Optional[str] = None
+    finished_utc: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +477,7 @@ class DeviceDiscoveryCollector:
             logger.error(f"DeviceDiscovery: scan error: {e}", exc_info=True)
 
         finally:
+            result.finished_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             with self._lock:
                 self._scan_in_progress = False
 

@@ -590,3 +590,15 @@
     justify-content: center;
   }
 }
+
+/* Wide: the sidebar stays in view while the page scrolls. Without this it is as
+   tall as the page, which puts Security far below the fold. */
+@media (min-width: 768px) {
+  .noc-sidebar {
+    position: sticky;
+    top: calc(52px + var(--banner-height, 0px));
+    align-self: flex-start;
+    height: calc(100dvh - 52px - var(--banner-height, 0px));
+    overflow-y: auto;
+  }
+}

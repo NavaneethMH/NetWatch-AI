@@ -50,7 +50,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
 
   const networkUnit = isOffline
     ? (network ? 'last known' : '')
-    : network?.status === 'WARMING_UP' ? 'warming up' : network?.status === 'RESET' ? 'reset' : 'Mbps';
+    : network?.status === 'WARMING_UP' ? 'warming up' : network?.status === 'RESET' ? 'reset' : network?.status === 'STALE' ? 'no reading' : 'Mbps';
 
   const latencyValue = isNum(latency?.latency_last_ms) ? latency.latency_last_ms : latency?.latency_avg_ms;
   const latencyUnit = isOffline
@@ -63,6 +63,8 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
     : 'ms';
 
   const cpu = system?.cpu.usage_percent;
+  const ram = system?.memory.usage_percent;
+  const disk = system?.disk.usage_percent;
   const stale = isOffline ? ' is-stale' : '';
 
   return (
@@ -164,20 +166,20 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
             <span>System RAM</span>
           </div>
           <span className="noc-cell-sub-info mono">
-            {system ? `${formatBytes(system.memory.used_bytes)} / ${formatBytes(system.memory.total_bytes)}` : ''}
+            {system && isNum(ram) ? `${formatBytes(system.memory.used_bytes)} / ${formatBytes(system.memory.total_bytes)}` : ''}
           </span>
         </div>
         <div className="noc-cell-body">
           <span className="noc-cell-value mono">
-            {show(!!system, () => `${system!.memory.usage_percent}%`, '4ch')}
+            {show(!!system, () => (isNum(ram) ? `${ram}%` : '—'), '4ch')}
           </span>
-          <span className="noc-cell-unit">{system ? 'used' : ''}</span>
+          <span className="noc-cell-unit">{!system ? '' : isNum(ram) ? 'used' : 'no reading'}</span>
         </div>
         <div className="noc-mini-bar" role="presentation">
           <div
             className="noc-mini-bar-fill"
             style={{
-              width: system ? `${Math.min(100, Math.max(3, system.memory.usage_percent))}%` : '0%',
+              width: isNum(ram) ? `${Math.min(100, Math.max(3, ram))}%` : '0%',
               backgroundColor: '#60a5fa'
             }}
           />
@@ -194,15 +196,15 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         </div>
         <div className="noc-cell-body">
           <span className="noc-cell-value mono">
-            {show(!!system, () => `${system!.disk.usage_percent}%`, '4ch')}
+            {show(!!system, () => (isNum(disk) ? `${disk}%` : '—'), '4ch')}
           </span>
-          <span className="noc-cell-unit">{system ? 'full' : ''}</span>
+          <span className="noc-cell-unit">{!system ? '' : isNum(disk) ? 'full' : 'no reading'}</span>
         </div>
         <div className="noc-mini-bar" role="presentation">
           <div
             className="noc-mini-bar-fill"
             style={{
-              width: system ? `${Math.min(100, Math.max(3, system.disk.usage_percent))}%` : '0%',
+              width: isNum(disk) ? `${Math.min(100, Math.max(3, disk))}%` : '0%',
               backgroundColor: '#34d399'
             }}
           />

@@ -19,6 +19,10 @@ from backend.schemas.system import (
 def get_utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+# The sampler reads once a second; after this long without one the value is not current.
+_CPU_STALE_SECONDS = 10.0
+
+
 class SystemCollector:
     """Collects genuine host hardware, memory, drive, and network metrics via psutil.
     Maintains CPU sampling state to avoid uninitialized or blocking calls.
@@ -29,7 +33,10 @@ class SystemCollector:
         self._cpu_primed = False
         self._last_cpu_percent: Optional[float] = None
         self._last_sample_mono = time.monotonic()
-        
+        # Fixed while the process runs, and slow to look up on Windows.
+        self._cpu_logical = psutil.cpu_count(logical=True)
+        self._cpu_physical = psutil.cpu_count(logical=False)
+
         # Prime psutil CPU state immediately on instantiation
         psutil.cpu_percent(interval=None)
         
@@ -57,14 +64,16 @@ class SystemCollector:
         with self._lock:
             cpu_val = self._last_cpu_percent
             is_ready = self._cpu_primed
+            cpu_age = time.monotonic() - self._last_sample_mono
+        if cpu_age > _CPU_STALE_SECONDS:
+            is_ready = False
+            unavailable_fields.append(f"cpu: no reading for {cpu_age:.0f} s")
 
-        cpu_logical = psutil.cpu_count(logical=True)
-        cpu_physical = psutil.cpu_count(logical=False)
         cpu = CpuMetrics(
             usage_percent=cpu_val if is_ready else None,
             is_ready=is_ready,
-            core_count_logical=cpu_logical,
-            core_count_physical=cpu_physical
+            core_count_logical=self._cpu_logical,
+            core_count_physical=self._cpu_physical
         )
 
         # 2. Memory Usage
@@ -78,7 +87,7 @@ class SystemCollector:
             )
         except Exception as e:
             unavailable_fields.append(f"memory: {str(e)}")
-            memory = MemoryMetrics(usage_percent=0.0, total_bytes=0, used_bytes=0, available_bytes=0)
+            memory = MemoryMetrics(usage_percent=None, total_bytes=0, used_bytes=0, available_bytes=0)
 
         # 3. Disk Usage (Root OS drive)
         try:
@@ -94,7 +103,7 @@ class SystemCollector:
         except Exception as e:
             unavailable_fields.append(f"disk: {str(e)}")
             disk = DiskMetrics(
-                usage_percent=0.0,
+                usage_percent=None,
                 total_bytes=0,
                 used_bytes=0,
                 free_bytes=0,

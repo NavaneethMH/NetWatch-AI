@@ -1,66 +1,89 @@
 """Database schema migrations for NetWatch AI.
-Safe, idempotent SQLite migrations to upgrade schemas across phases without data loss.
+
+Each step is safe to repeat and keeps every row. A failed step raises, so the
+app does not run against a schema it does not understand.
 """
-import sqlite3
 import logging
 import os
+import sqlite3
 from typing import Optional
+
+from sqlalchemy.engine import make_url
+
 from backend.core.config import settings
 
 logger = logging.getLogger("netwatch.database.migrations")
 
-def run_migrations(db_path: Optional[str] = None) -> None:
-    """Runs all pending schema migrations idempotently on the specified or configured SQLite database."""
-    if db_path is None:
-        if not settings.DATABASE_URL.startswith("sqlite"):
-            logger.info(
-                "Skipping SQLite-specific migrations: configured database backend is not SQLite."
-            )
-            return
-        db_path = settings.DATABASE_URL.replace("sqlite:///", "").replace("sqlite://", "")
+# Stored in PRAGMA user_version. Raise it whenever a step is added.
+SCHEMA_VERSION = 1
 
-    if not os.path.exists(db_path):
-        logger.info(f"Database at {db_path} does not exist yet; skipping migration until initialized.")
+# Exact copies of another index, or the leading column of a wider one. Each was
+# updated on every insert and never helped a query.
+_REDUNDANT_INDEXES = (
+    "ix_system_metrics_ts",
+    "ix_network_metrics_ts",
+    "ix_interface_metrics_interface_name",
+    "ix_latency_metrics_target",
+    "ix_protocol_metrics_interface",
+)
+
+
+def _columns(cur: sqlite3.Cursor, table: str) -> list[str]:
+    return [row[1] for row in cur.execute(f"PRAGMA table_info({table})")]
+
+
+def _migrate(cur: sqlite3.Cursor) -> None:
+    alert_cols = _columns(cur, "alerts")
+    if alert_cols and "evidence" not in alert_cols:
+        cur.execute("ALTER TABLE alerts ADD COLUMN evidence TEXT")
+        logger.info("Added evidence column to alerts.")
+
+    protocol_cols = _columns(cur, "protocol_metrics")
+    if protocol_cols and "non_ip_packets" not in protocol_cols:
+        # Rows from before this column hold IP frames only, so 0 is exact.
+        cur.execute("ALTER TABLE protocol_metrics ADD COLUMN non_ip_packets INTEGER NOT NULL DEFAULT 0")
+        logger.info("Added non_ip_packets column to protocol_metrics.")
+
+    for index in _REDUNDANT_INDEXES:
+        cur.execute(f"DROP INDEX IF EXISTS {index}")
+
+
+def run_migrations(db_path: Optional[str] = None) -> None:
+    """Bring the configured (or given) SQLite database up to the current schema."""
+    if db_path is None:
+        url = make_url(settings.DATABASE_URL)
+        if url.get_backend_name() != "sqlite":
+            logger.info("Skipping SQLite migrations: the configured database is not SQLite.")
+            return
+        db_path = url.database
+
+    if not db_path or not os.path.exists(db_path):
+        logger.info("No database file yet; nothing to migrate.")
         return
 
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
+    conn = sqlite3.connect(db_path, timeout=10.0, isolation_level=None)
     try:
-        # Migration: alerts gained an optional evidence column. Existing rows keep NULL.
-        cur.execute("PRAGMA table_info(alerts)")
-        alert_cols = [row[1] for row in cur.fetchall()]
-        if alert_cols and "evidence" not in alert_cols:
-            cur.execute("ALTER TABLE alerts ADD COLUMN evidence TEXT")
-            conn.commit()
-            logger.info("Added evidence column to alerts.")
-
-        # 1. Check if protocol_metrics table exists
-        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='protocol_metrics'")
-        if not cur.fetchone():
-            logger.info("protocol_metrics table does not exist yet; nothing to migrate.")
+        cur = conn.cursor()
+        version = cur.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            logger.warning(
+                "The database was last used by a newer NetWatch (schema %d, this one knows %d). "
+                "Restore a backup from before the upgrade if anything looks wrong.",
+                version, SCHEMA_VERSION,
+            )
             return
-
-        # 2. Inspect columns in protocol_metrics
-        cur.execute("PRAGMA table_info(protocol_metrics)")
-        cols = [row[1] for row in cur.fetchall()]
-
-        # Migration: Add non_ip_packets column if missing
-        if "non_ip_packets" not in cols:
-            logger.info("Migrating protocol_metrics: adding non_ip_packets column...")
-            cur.execute("ALTER TABLE protocol_metrics ADD COLUMN non_ip_packets INTEGER NOT NULL DEFAULT 0")
-            # Existing records are strictly IP frames (from SIO_RCVALL raw socket), so backfill 0 is exact.
-            cur.execute("UPDATE protocol_metrics SET non_ip_packets = 0 WHERE non_ip_packets IS NULL")
-            conn.commit()
-            logger.info("Successfully added non_ip_packets column to protocol_metrics.")
-        else:
-            logger.debug("protocol_metrics already has non_ip_packets column.")
-
-    except Exception as e:
-        conn.rollback()
-        logger.error(f"Migration failed on {db_path}: {e}", exc_info=True)
-        raise
+        cur.execute("BEGIN IMMEDIATE")
+        try:
+            _migrate(cur)
+            cur.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            cur.execute("COMMIT")
+        except Exception:
+            cur.execute("ROLLBACK")
+            logger.exception("Migration failed on %s. No changes were kept.", db_path)
+            raise
     finally:
         conn.close()
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)

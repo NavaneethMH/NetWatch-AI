@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { apiUrl } from '../utils/api';
-import { getAuthHeaders } from '../utils/auth';
+import React, { useMemo, useState } from 'react';
+import { useApiData } from '../hooks/useApiData';
 import {
   AreaChart, Area, LineChart, Line, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -11,19 +10,14 @@ import type {
   NetworkHistoryItem, SystemHistoryItem,
 } from '../types/telemetry';
 import { formatBytes } from '../utils/formatters';
+import { withGaps } from '../utils/withGaps';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Tooltip as Tip } from '../components/ui/Tooltip';
-
-/** Parse a JSON response, rejecting errors (e.g. 401 when signed out) instead of
- *  treating the error body as data. */
-const readJson = (r: Response) => {
-  if (!r.ok) throw new Error(`${r.url} answered ${r.status}`);
-  return r.json();
-};
+import { LoadFailure } from '../components/ui/LoadFailure';
 import {
   Database, Clock, TrendingUp, Activity, Wifi, Cpu,
   AlertTriangle, Network, RefreshCw, BarChart2, Table,
-  History,
+  History, AlertCircle,
 } from 'lucide-react';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -183,71 +177,38 @@ const PieLegend: React.FC<{ data: { name: string; value: number; fill: string }[
   </ul>
 );
 
+interface HistoryPageProps {
+  onOpenAuth: () => void;
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 type SubPage = 'charts' | 'report' | 'audit';
 
-export const HistoryPage: React.FC = () => {
+export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
   const [range, setRange] = useState('1h');
   const [subPage, setSubPage] = useState<SubPage>('charts');
-  const [coverage, setCoverage] = useState<AnalyticsCoverage | null>(null);
-  const [timeseries, setTimeseries] = useState<TimeSeriesResponse | null>(null);
-  const [report, setReport] = useState<AnalyticsReport | null>(null);
   const [auditTab, setAuditTab] = useState<'network' | 'system'>('network');
-  const [auditRows, setAuditRows] = useState<(NetworkHistoryItem | SystemHistoryItem)[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [tsLoading, setTsLoading] = useState(false);
-  const [reportLoading, setReportLoading] = useState(false);
 
-  // Fetch coverage once on mount
-  useEffect(() => {
-    const headers = getAuthHeaders();
-    fetch(apiUrl('/api/analytics/coverage'), { headers, credentials: 'include' })
-      .then(readJson)
-      .then(setCoverage)
-      .catch(console.error);
-  }, []);
+  const coverageLoad = useApiData<AnalyticsCoverage>('/api/analytics/coverage', 'data coverage');
+  const charts = useApiData<TimeSeriesResponse>(
+    subPage === 'charts' ? `/api/analytics/timeseries?range=${range}` : null, 'history charts',
+  );
+  const reportLoad = useApiData<AnalyticsReport>(
+    subPage === 'report' ? `/api/analytics/report?range=${range}` : null, 'the report',
+  );
+  const audit = useApiData<{ items: (NetworkHistoryItem | SystemHistoryItem)[] }>(
+    subPage === 'audit' ? `/api/${auditTab}/history?limit=200&order=desc` : null, 'stored samples',
+  );
 
-  // Fetch time-series when range changes
-  useEffect(() => {
-    if (subPage !== 'charts') return;
-    const headers = getAuthHeaders();
-    setTsLoading(true);
-    fetch(apiUrl(`/api/analytics/timeseries?range=${range}`), { headers, credentials: 'include' })
-      .then(readJson)
-      .then(setTimeseries)
-      .catch(console.error)
-      .finally(() => setTsLoading(false));
-  }, [range, subPage]);
+  const active = { charts, report: reportLoad, audit }[subPage];
+  // A failed load must not look like an empty range.
+  const failure = active.error !== null && active.data === null ? active.error : null;
 
-  // Fetch report when range changes
-  useEffect(() => {
-    if (subPage !== 'report') return;
-    const headers = getAuthHeaders();
-    setReportLoading(true);
-    fetch(apiUrl(`/api/analytics/report?range=${range}`), { headers, credentials: 'include' })
-      .then(readJson)
-      .then(setReport)
-      .catch(console.error)
-      .finally(() => setReportLoading(false));
-  }, [range, subPage]);
-
-  // Fetch audit rows
-  useEffect(() => {
-    if (subPage !== 'audit') return;
-    setLoading(true);
-    const headers = getAuthHeaders();
-    const ep = auditTab === 'network'
-      ? apiUrl('/api/network/history?limit=200&order=desc')
-      : apiUrl('/api/system/history?limit=200&order=desc');
-    fetch(ep, { headers, credentials: 'include' })
-      .then(readJson)
-      .then(d => setAuditRows(d.items || []))
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [subPage, auditTab]);
-
-  const pts = timeseries?.points ?? [];
+  const coverage = coverageLoad.data;
+  const report = reportLoad.data;
+  const auditRows = audit.data?.items ?? [];
+  const pts = useMemo(() => (charts.data ? withGaps(charts.data) : []), [charts.data]);
 
   // Protocol pie data
   const protoPie = report ? [
@@ -333,21 +294,12 @@ export const HistoryPage: React.FC = () => {
             id="analytics-refresh"
             className="noc-btn-secondary"
             onClick={() => {
-              const ts = Date.now();
-              const headers = getAuthHeaders();
-              if (subPage === 'charts') {
-                setTsLoading(true);
-                fetch(apiUrl(`/api/analytics/timeseries?range=${range}&_t=${ts}`), { headers, credentials: 'include' })
-                  .then(readJson).then(setTimeseries).catch(console.error).finally(() => setTsLoading(false));
-              } else if (subPage === 'report') {
-                setReportLoading(true);
-                fetch(apiUrl(`/api/analytics/report?range=${range}&_t=${ts}`), { headers, credentials: 'include' })
-                  .then(readJson).then(setReport).catch(console.error).finally(() => setReportLoading(false));
-              }
+              active.refresh();
+              coverageLoad.refresh();
             }}
             aria-label="Refresh analytics"
           >
-            <RefreshCw size={12} aria-hidden="true" className={tsLoading || reportLoading ? 'spin' : ''} />
+            <RefreshCw size={12} aria-hidden="true" className={active.isLoading ? 'spin' : ''} />
           </button>
           </Tip>
         </div>
@@ -359,9 +311,21 @@ export const HistoryPage: React.FC = () => {
       {/* ═══════════════════════════════════════════════════════════════════
            SUB-PAGE: CHARTS
          ═══════════════════════════════════════════════════════════════════ */}
-      {subPage === 'charts' && (
+      {failure && (
+        <div className="noc-card">
+          <LoadFailure error={failure} onRetry={active.refresh} onSignIn={onOpenAuth} />
+        </div>
+      )}
+      {active.error && !failure && (
+        <div className="noc-notice tone-critical" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{active.error.title}. Showing the data that loaded before.</span>
+        </div>
+      )}
+
+      {!failure && subPage === 'charts' && (
         <div className="analytics-charts-grid">
-          {tsLoading && (
+          {charts.isLoading && (
             <div className="analytics-loading-overlay">
               <RefreshCw size={18} className="spin" />
               <span>Fetching {pts.length > 0 ? 'updated' : ''} telemetry…</span>
@@ -393,8 +357,8 @@ export const HistoryPage: React.FC = () => {
                     { label: '↑ UL', key: 'upload_mbps', unit: ' Mbps', color: C.ul },
                   ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
-                  <Area type="monotone" dataKey="download_mbps" name="Download" stroke={C.dl} fill="url(#dlGrad)" strokeWidth={1.5} dot={false} connectNulls />
-                  <Area type="monotone" dataKey="upload_mbps" name="Upload" stroke={C.ul} fill="url(#ulGrad)" strokeWidth={1.5} dot={false} connectNulls />
+                  <Area type="monotone" dataKey="download_mbps" name="Download" stroke={C.dl} fill="url(#dlGrad)" strokeWidth={1.5} dot={false} />
+                  <Area type="monotone" dataKey="upload_mbps" name="Upload" stroke={C.ul} fill="url(#ulGrad)" strokeWidth={1.5} dot={false} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -416,8 +380,8 @@ export const HistoryPage: React.FC = () => {
                   ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
                   <ReferenceLine y={90} stroke={C.loss} strokeDasharray="3 3" />
-                  <Line type="monotone" dataKey="cpu_percent" name="CPU %" stroke={C.cpu} strokeWidth={1.5} dot={false} connectNulls />
-                  <Line type="monotone" dataKey="memory_percent" name="RAM %" stroke={C.mem} strokeWidth={1.5} dot={false} connectNulls />
+                  <Line type="monotone" dataKey="cpu_percent" name="CPU %" stroke={C.cpu} strokeWidth={1.5} dot={false} />
+                  <Line type="monotone" dataKey="memory_percent" name="RAM %" stroke={C.mem} strokeWidth={1.5} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             )}
@@ -440,9 +404,9 @@ export const HistoryPage: React.FC = () => {
                     { label: 'Loss',    key: 'packet_loss_percent', unit: '%', color: C.loss },
                   ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
-                  <Line yAxisId="ms" type="monotone" dataKey="latency_avg_ms" name="Avg RTT (ms)" stroke={C.lat} strokeWidth={1.5} dot={false} connectNulls />
-                  <Line yAxisId="ms" type="monotone" dataKey="latency_max_ms" name="Max RTT (ms)" stroke={C.mem} strokeWidth={1} dot={false} strokeDasharray="3 3" connectNulls />
-                  <Line yAxisId="loss" type="monotone" dataKey="packet_loss_percent" name="Loss %" stroke={C.loss} strokeWidth={1.5} dot={false} connectNulls />
+                  <Line yAxisId="ms" type="monotone" dataKey="latency_avg_ms" name="Avg RTT (ms)" stroke={C.lat} strokeWidth={1.5} dot={false} />
+                  <Line yAxisId="ms" type="monotone" dataKey="latency_max_ms" name="Max RTT (ms)" stroke={C.mem} strokeWidth={1} dot={false} strokeDasharray="3 3" />
+                  <Line yAxisId="loss" type="monotone" dataKey="packet_loss_percent" name="Loss %" stroke={C.loss} strokeWidth={1.5} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             )}
@@ -467,7 +431,7 @@ export const HistoryPage: React.FC = () => {
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: 'PPS', key: 'pps', unit: ' pps', color: C.pps },
                   ]} />} />
-                  <Area type="monotone" dataKey="pps" name="PPS" stroke={C.pps} fill="url(#ppsGrad)" strokeWidth={1.5} dot={false} connectNulls />
+                  <Area type="monotone" dataKey="pps" name="PPS" stroke={C.pps} fill="url(#ppsGrad)" strokeWidth={1.5} dot={false} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -500,9 +464,9 @@ export const HistoryPage: React.FC = () => {
       {/* ═══════════════════════════════════════════════════════════════════
            SUB-PAGE: REPORT
          ═══════════════════════════════════════════════════════════════════ */}
-      {subPage === 'report' && (
+      {!failure && subPage === 'report' && (
         <div className="analytics-report-wrap">
-          {reportLoading ? (
+          {reportLoad.isLoading ? (
             <div className="analytics-loading-overlay">
               <RefreshCw size={18} className="spin" />
               <span>Aggregating statistics…</span>
@@ -638,7 +602,7 @@ export const HistoryPage: React.FC = () => {
       {/* ═══════════════════════════════════════════════════════════════════
            SUB-PAGE: AUDIT TABLE
          ═══════════════════════════════════════════════════════════════════ */}
-      {subPage === 'audit' && (
+      {!failure && subPage === 'audit' && (
         <div className="noc-panel">
           <div className="noc-panel-header">
             <div className="noc-panel-title-group">
@@ -665,7 +629,7 @@ export const HistoryPage: React.FC = () => {
             </div>
           </div>
 
-          {loading ? (
+          {audit.isLoading ? (
             <div className="noc-empty-state"><span>Loading audit trail…</span></div>
           ) : auditRows.length === 0 ? (
             <div className="noc-empty-state">

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { ChartDataPoint, NetworkTotals, LatencySnapshot } from '../types/telemetry';
-import { ThroughputChart } from '../components/charts/ThroughputChart';
+import { LazyThroughputChart } from '../components/charts/LazyThroughputChart';
 import type { TimeRangeOption } from '../components/charts/ThroughputChart';
 import { useThroughputHistory } from '../hooks/useThroughputHistory';
 import { NetworkTotalsGrid } from '../components/metrics/NetworkTotalsGrid';
@@ -40,7 +40,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         isOffline={isOffline}
       />
 
-      <ThroughputChart
+      <LazyThroughputChart
         data={activeChartData}
         selectedRange={selectedRange}
         onRangeChange={setSelectedRange}

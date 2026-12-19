@@ -9,6 +9,7 @@ venv/
 # Frontend
 frontend/node_modules/
 frontend/dist/
+frontend/test-results/
 
 # Environment secrets
 .env
@@ -20,4 +21,6 @@ frontend/dist/
 *.db
 *.db-wal
 *.db-shm
+*.db.lock
+backend/netwatch.lock
 *.log

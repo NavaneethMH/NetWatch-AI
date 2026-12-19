@@ -1,13 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Bell, CheckCircle2, Eye, Check, KeyRound, RefreshCw, SearchX, AlertCircle } from 'lucide-react';
+import React, { useState } from 'react';
+import { Bell, CheckCircle2, Eye, Check, RefreshCw, SearchX, AlertCircle } from 'lucide-react';
 import type { AlertItemData, AlertSummaryData } from '../types/telemetry';
-import { getAuthHeaders } from '../utils/auth';
-import { apiUrl } from '../utils/api';
-import { describeLoadError, readJsonOrThrow } from '../utils/loadError';
-import type { LoadError } from '../utils/loadError';
+import { useApiData } from '../hooks/useApiData';
+import { apiFetch } from '../utils/api';
+import { describeLoadError, isTimeout, readJsonOrThrow } from '../utils/loadError';
 import { SEVERITY_BACKEND, SEVERITY_LABEL, toSeverity } from '../utils/severity';
 import type { SeverityLevel } from '../utils/severity';
 import { AlertTrend } from '../components/charts/AlertTrend';
+import { LoadFailure } from '../components/ui/LoadFailure';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SeverityBadge } from '../components/ui/SeverityBadge';
 import { SlideOver } from '../components/ui/SlideOver';
@@ -83,10 +83,6 @@ const AlertTime: React.FC<{ at: number }> = ({ at }) => {
 const fmtValue = (v: number | null, digits = 1) => (v === null ? '—' : v.toFixed(digits));
 
 export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAuth }) => {
-  const [alerts, setAlerts] = useState<AlertItemData[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [loadError, setLoadError] = useState<LoadError | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
@@ -94,50 +90,30 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
   const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
 
-  const fetchAlerts = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      let url = apiUrl('/api/alerts?limit=150');
-      if (statusFilter !== 'ALL') url += `&status=${statusFilter}`;
-      if (severityFilter !== 'ALL') url += `&severity=${SEVERITY_BACKEND[severityFilter]}`;
-      if (categoryFilter !== 'ALL') url += `&category=${categoryFilter}`;
-
-      const res = await fetch(url, { headers: getAuthHeaders(), credentials: 'include' });
-      const data = await readJsonOrThrow<{ items?: AlertItemData[] }>(res);
-      setAlerts(data.items || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(describeLoadError(e, 'alerts'));
-    } finally {
-      setIsLoading(false);
-      setHasLoaded(true);
-    }
-  }, [statusFilter, severityFilter, categoryFilter]);
-
-  useEffect(() => {
-    // Fetching on mount and on a 5 s timer synchronises with the backend.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchAlerts();
-    const interval = setInterval(fetchAlerts, 5000);
-    return () => clearInterval(interval);
-  }, [fetchAlerts]);
+  const params = new URLSearchParams({ limit: '150' });
+  if (statusFilter !== 'ALL') params.append('status', statusFilter);
+  if (severityFilter !== 'ALL') params.append('severity', SEVERITY_BACKEND[severityFilter]);
+  if (categoryFilter !== 'ALL') params.append('category', categoryFilter);
+  const { data, error: loadError, isLoading, isOutdated, refresh: fetchAlerts, update } =
+    useApiData<{ items: AlertItemData[] }>(`/api/alerts?${params}`, 'alerts', 5000);
+  const alerts = data?.items ?? [];
+  const hasLoaded = data !== null || loadError !== null;
 
   const handleAcknowledge = async (alert: AlertItemData) => {
     setAcknowledgingId(alert.id);
     setAckError(null);
     try {
-      const res = await fetch(apiUrl(`/api/alerts/${alert.id}/acknowledge`), {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        credentials: 'include',
-      });
-      const data = await readJsonOrThrow<{ alert: AlertItemData }>(res);
-      setAlerts(prev => prev.map(a => (a.id === alert.id ? data.alert : a)));
-      setSelectedAlert(prev => (prev && prev.id === alert.id ? data.alert : prev));
+      const res = await apiFetch(`/api/alerts/${alert.id}/acknowledge`, { method: 'POST' });
+      const answer = await readJsonOrThrow<{ alert: AlertItemData }>(res);
+      update(prev => ({ ...prev, items: prev.items.map(a => (a.id === alert.id ? answer.alert : a)) }));
+      setSelectedAlert(prev => (prev && prev.id === alert.id ? answer.alert : prev));
     } catch (e) {
       const err = describeLoadError(e, 'alerts');
+      if (isTimeout(e)) fetchAlerts();
       setAckError(
-        err.needsSignIn
+        isTimeout(e)
+          ? `The backend didn't answer in time, so "${alert.title}" may or may not be acknowledged. The list below shows its state once it reloads.`
+          : err.needsSignIn
           ? `"${alert.title}" wasn't acknowledged because your session has ended. Sign in, then acknowledge it again.`
           : `"${alert.title}" wasn't acknowledged. ${err.body}`
       );
@@ -153,14 +129,9 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
     setSeverityFilter('ALL');
   };
 
-  const signInButton = (
-    <button type="button" className="noc-btn-primary" onClick={onOpenAuth}>
-      <KeyRound size={14} aria-hidden="true" /> Sign in
-    </button>
-  );
-
   const renderBody = () => {
-    if (!hasLoaded) {
+    // Rows or "no alerts" from the previous filter must not answer for this one.
+    if (!hasLoaded || isOutdated) {
       return (
         <div className="noc-state" aria-busy="true">
           <span className="noc-skeleton" style={{ width: '60%' }} />
@@ -170,23 +141,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
         </div>
       );
     }
-    if (loadError) {
-      return (
-        <StateMessage
-          icon={loadError.needsSignIn ? KeyRound : AlertCircle}
-          tone={loadError.needsSignIn ? 'info' : 'critical'}
-          title={loadError.title}
-          body={loadError.body}
-          details={loadError.needsSignIn ? undefined : loadError.details}
-          actions={
-            loadError.needsSignIn ? signInButton : (
-              <button type="button" className="noc-btn-secondary" onClick={fetchAlerts}>
-                <RefreshCw size={14} aria-hidden="true" /> Try again
-              </button>
-            )
-          }
-        />
-      );
+    if (loadError && !data) {
+      return <LoadFailure error={loadError} onRetry={fetchAlerts} onSignIn={onOpenAuth} />;
     }
     if (alerts.length === 0 && filtersActive) {
       return (
@@ -393,6 +349,13 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
           </div>
         )}
       </div>
+
+      {loadError && data && (
+        <div className="noc-notice tone-critical" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{loadError.title}. Showing the last alerts that loaded.</span>
+        </div>
+      )}
 
       <div className="noc-card noc-table-card">{renderBody()}</div>
 

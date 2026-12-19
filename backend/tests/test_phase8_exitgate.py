@@ -432,7 +432,9 @@ check('types: AlertSummary matches AlertSummaryData', expected_sum.issubset(summ
 hs_fields = set(HealthScoreResponse.model_fields.keys())
 expected_hs = {'score','status','timestamp','timestamp_utc','deductions'}
 check('types: HealthScoreResponse matches HealthScoreData', expected_hs.issubset(hs_fields))
-ws_src = inspect.getsource(ss.TelemetryStorageWorker._persist_and_broadcast_tick)
+# The tick builds the payload in _evaluate_and_broadcast, which it always calls.
+ws_src = (inspect.getsource(ss.TelemetryStorageWorker._persist_and_broadcast_tick)
+          + inspect.getsource(ss.TelemetryStorageWorker._evaluate_and_broadcast))
 check('types: WS payload includes health_score', '"health_score"' in ws_src)
 check('types: WS payload includes alerts_summary', '"alerts_summary"' in ws_src)
 

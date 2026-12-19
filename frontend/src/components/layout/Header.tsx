@@ -15,6 +15,7 @@ import type { ConnectionState } from '../../types/telemetry';
 
 interface HeaderProps {
   connState: ConnectionState;
+  storageOk: boolean;
   /** Null when unknown; the badge is hidden rather than guessed. */
   activeInterface: string | null;
   lastSyncFormatted: string;
@@ -28,6 +29,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   connState,
+  storageOk,
   activeInterface,
   lastSyncFormatted,
   hasSession,
@@ -69,10 +71,13 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         )}
 
-        <div className="noc-badge noc-badge-db" title="Telemetry is stored in a local SQLite database">
-          <Database size={12} color="var(--status-ok)" aria-hidden="true" />
-          <span>SQLite WAL</span>
-        </div>
+        {/* The banner explains a storage failure; a green badge beside it would deny it. */}
+        {storageOk && (
+          <div className="noc-badge noc-badge-db" title="Telemetry is stored in a local SQLite database">
+            <Database size={12} color="var(--status-ok)" aria-hidden="true" />
+            <span>SQLite WAL</span>
+          </div>
+        )}
 
         <div role="status" aria-live="polite" aria-atomic="true">
           {connState === 'LIVE' && (

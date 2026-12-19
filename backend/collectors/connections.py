@@ -48,6 +48,8 @@ class ConnectionCollector:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._callback: Optional[Callable[[List[RawConnectionEntry], float, float], None]] = None
+        # Why the last scan failed, or None when it worked.
+        self.last_error: Optional[str] = None
 
     def register_callback(self, cb: Callable[[List[RawConnectionEntry], float, float], None]) -> None:
         """Register a callback invoked when a connection scan cycle finishes.
@@ -58,7 +60,8 @@ class ConnectionCollector:
     def scan_connections_now(self) -> Tuple[List[RawConnectionEntry], float]:
         """Perform a single synchronous scan of host connections.
         Returns (entries, duration_ms).
-        Never raises exceptions out to caller; returns empty list on unexpected failure.
+        Never raises. A failed scan returns an empty list and sets ``last_error``,
+        so callers can tell it from a host with no connections.
         """
         t0 = time.perf_counter()
         entries: List[RawConnectionEntry] = []
@@ -66,11 +69,14 @@ class ConnectionCollector:
         try:
             raw_conns = psutil.net_connections(kind="inet")
         except psutil.AccessDenied:
-            logger.warning("AccessDenied when calling psutil.net_connections(kind='inet').")
+            self._note_failure("Access to the connection table was denied.")
             return [], (time.perf_counter() - t0) * 1000.0
         except Exception as e:
-            logger.error(f"Error querying psutil.net_connections: {e}")
+            self._note_failure(f"The connection table could not be read: {e}")
             return [], (time.perf_counter() - t0) * 1000.0
+        if self.last_error is not None:
+            logger.info("Connection scans are working again.")
+            self.last_error = None
 
         # Cache process names across this scan batch to avoid repeated psutil.Process() calls
         pids = {c.pid for c in raw_conns if c.pid is not None}
@@ -139,6 +145,12 @@ class ConnectionCollector:
         dur_ms = (time.perf_counter() - t0) * 1000.0
         return entries, dur_ms
 
+    def _note_failure(self, reason: str) -> None:
+        """Log a failure once, not on every scan while it lasts."""
+        if self.last_error != reason:
+            logger.error("Connection scan failed: %s", reason)
+        self.last_error = reason
+
     def start(self) -> None:
         """Start the background collector thread."""
         with self._lock:
@@ -180,7 +192,8 @@ class ConnectionCollector:
         try:
             entries, dur_ms = self.scan_connections_now()
             now_ts = time.time()
-            if self._callback:
+            # Keep the last real list after a failure instead of publishing an empty one.
+            if self._callback and self.last_error is None:
                 self._callback(entries, now_ts, dur_ms)
         except Exception as e:
             logger.error(f"Unexpected error in ConnectionCollector cycle: {e}")

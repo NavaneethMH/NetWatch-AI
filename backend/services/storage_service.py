@@ -7,10 +7,14 @@ import time
 import uuid
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+
+from sqlalchemy import delete, select
+
 from backend.core.config import settings
-from backend.database.session import SessionLocal, Base, engine
+from backend.database.session import IS_SQLITE, SQLITE_BUSY_TIMEOUT_MS, SessionLocal, Base, engine
 from backend.database.models import (
     SystemMetricModel,
     NetworkMetricModel,
@@ -30,6 +34,34 @@ from backend.services.broadcaster import broadcaster
 
 logger = logging.getLogger("netwatch.storage_worker")
 
+# Rows removed per transaction. Keeps other writers from waiting out a long delete.
+_CLEANUP_BATCH = 5000
+# Cleanup shares the sampling thread, so a backlog is worked off a little per tick.
+_CLEANUP_BUDGET_SECONDS = 1.0
+# Live readings wait for this write. Losing one sample to a lock is better than
+# freezing the dashboard, which calls data delayed after 4.5 s.
+_SAMPLE_BUSY_TIMEOUT_MS = 1500
+# While the database keeps failing, log the reason this often instead of every tick.
+_FAILURE_LOG_SECONDS = 60.0
+
+@contextmanager
+def _impatient_connection():
+    """A connection that gives up on a locked database after _SAMPLE_BUSY_TIMEOUT_MS."""
+    with engine.connect() as conn:
+        if not IS_SQLITE:
+            yield conn
+            return
+        # Set on the driver's connection, because going through SQLAlchemy would open a
+        # transaction that the session could then not commit.
+        driver = conn.connection.driver_connection
+        driver.execute(f"PRAGMA busy_timeout = {_SAMPLE_BUSY_TIMEOUT_MS:d}")
+        try:
+            yield conn
+        finally:
+            # It goes back to the pool, where others expect the usual patience.
+            driver.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS:d}")
+
+
 class TelemetryStorageWorker:
     """Background engine that continuously samples and persists telemetry into SQLite.
     Single-worker model: Designed strictly to run within a single application process.
@@ -45,6 +77,7 @@ class TelemetryStorageWorker:
         # When the loop started, and when a sample was last stored successfully.
         self._started_mono: Optional[float] = None
         self._last_tick_mono: Optional[float] = None
+        self._last_failure_log_mono: Optional[float] = None
 
     def telemetry_status(self) -> str:
         """Whether fresh samples are really being stored.
@@ -80,19 +113,14 @@ class TelemetryStorageWorker:
                     os.chmod(db_path, 0o600)
                 except OSError:
                     pass
-        try:
-            run_migrations()
-        except Exception as e:
-            logger.error(f"Migration error during TelemetryStorageWorker start: {e}", exc_info=True)
-
-        # Run retention cleanup on startup so short runs / restarts enforce retention
-        try:
-            self._run_retention_cleanup()
-        except Exception as e:
-            logger.error(f"[TelemetryStorageWorker] Initial retention cleanup failed: {e}", exc_info=True)
-        self._last_cleanup_mono = time.monotonic()
+        # A failure stops startup: queries against a half-known schema would fail later,
+        # one page at a time.
+        run_migrations()
 
         self._stop_event.clear()
+        # Run retention cleanup on startup so short runs / restarts enforce retention
+        self._cleanup_if_due(force=True)
+
         self._last_tick_mono = None
         self._started_mono = time.monotonic()
         self._is_running = True
@@ -100,12 +128,15 @@ class TelemetryStorageWorker:
         self._thread.start()
         logger.info("TelemetryStorageWorker started successfully.")
 
-    def stop(self, timeout: float = 3.0):
-        """Cleanly stops background storage thread on application shutdown."""
+    def stop(self, timeout: float = 12.0):
+        """Stops the storage thread. The default outlasts one 10 s SQLite busy timeout."""
         self._stop_event.set()
         self._is_running = False
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=timeout)
+            if self._thread.is_alive():
+                logger.warning("TelemetryStorageWorker is still busy after %g s; leaving it behind.", timeout)
+                return
         logger.info("TelemetryStorageWorker stopped cleanly.")
 
     def _run_loop(self):
@@ -114,23 +145,25 @@ class TelemetryStorageWorker:
             try:
                 self._persist_and_broadcast_tick()
                 self._last_tick_mono = time.monotonic()
+                self._last_failure_log_mono = None
             except Exception as e:
-                logger.error(f"[TelemetryStorageWorker] Error in tick: {e}", exc_info=True)
+                now = time.monotonic()
+                if self._last_failure_log_mono is None or now - self._last_failure_log_mono >= _FAILURE_LOG_SECONDS:
+                    self._last_failure_log_mono = now
+                    logger.error(f"[TelemetryStorageWorker] Error in tick: {e}", exc_info=True)
 
-            # Run periodic 7-day retention cleanup
-            if time.monotonic() - self._last_cleanup_mono >= settings.CLEANUP_INTERVAL_SECONDS:
-                try:
-                    self._run_retention_cleanup()
-                except Exception as e:
-                    logger.error(f"[TelemetryStorageWorker] Error in periodic retention cleanup: {e}", exc_info=True)
-                self._last_cleanup_mono = time.monotonic()
+            self._cleanup_if_due()
 
             elapsed = time.monotonic() - start_time
             sleep_time = max(0.1, self.interval - elapsed)
             self._stop_event.wait(timeout=sleep_time)
 
     def _persist_and_broadcast_tick(self):
-        """Samples system and network collectors, persists to SQLite, and broadcasts via WebSockets."""
+        """Samples system and network collectors, persists to SQLite, and broadcasts via WebSockets.
+
+        Live readings are sent even when they cannot be stored, marked with
+        ``storage_ok: false``. The storage error is raised afterwards.
+        """
         now_ts = time.time()
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         sample_id = str(uuid.uuid4())
@@ -140,8 +173,25 @@ class TelemetryStorageWorker:
         net_snap = network_collector.collect()
         lat_snap = latency_collector.collect()
 
-        # 1. Open fresh session for this SQLite transaction
-        db = SessionLocal()
+        storage_error: Optional[Exception] = None
+        try:
+            self._store_sample(sample_id, now_ts, now_iso, sys_snap, net_snap)
+        except Exception as e:
+            storage_error = e
+
+        self._evaluate_and_broadcast(
+            sample_id, now_ts, now_iso, sys_snap, net_snap, lat_snap, storage_ok=storage_error is None
+        )
+        if storage_error is not None:
+            raise storage_error
+
+    def _store_sample(self, sample_id, now_ts, now_iso, sys_snap, net_snap):
+        """Writes one host, network and interface sample in a single transaction."""
+        with _impatient_connection() as conn:
+            self._write_sample(conn, sample_id, now_ts, now_iso, sys_snap, net_snap)
+
+    def _write_sample(self, conn, sample_id, now_ts, now_iso, sys_snap, net_snap):
+        db = SessionLocal(bind=conn)
         try:
             # System Metrics
             sys_row = SystemMetricModel(
@@ -206,30 +256,40 @@ class TelemetryStorageWorker:
         finally:
             db.close()
 
-        # 2. Evaluate deterministic alerts and compute network health score
-        self._evaluate_threats(net_snap)
-        alert_summary = alert_service.evaluate_tick(sys_snap, net_snap, lat_snap)
+    def _evaluate_and_broadcast(self, sample_id, now_ts, now_iso, sys_snap, net_snap, lat_snap, storage_ok: bool):
+        # 2. Evaluate deterministic alerts and compute network health score.
+        # Alerts live in the database, so while it fails they cannot be judged. Trying
+        # would only add another busy timeout to every step below.
+        if storage_ok:
+            self._evaluate_threats(net_snap)
+            alert_summary = alert_service.evaluate_tick(sys_snap, net_snap, lat_snap)
+        else:
+            alert_summary = alert_service.last_summary
         health_score = health_score_service.calculate_score(sys_snap, net_snap, lat_snap, alert_summary)
 
         # 3. Fetch lightweight device summary (cheap counter query, not a full table scan)
-        try:
-            from backend.services.device_service import device_service as _dev_svc
-            device_summary = _dev_svc.get_device_summary().model_dump()
-        except Exception:
-            device_summary = None
+        device_summary = None
+        if storage_ok:
+            try:
+                from backend.services.device_service import device_service as _dev_svc
+                device_summary = _dev_svc.get_device_summary().model_dump()
+            except Exception as e:
+                logger.warning("Device summary unavailable: %s", e)
 
         # 4. Fetch lightweight connection summary (Phase 10)
         try:
             from backend.services.connection_service import connection_service as _conn_svc
             conn_summary = _conn_svc.get_summary().model_dump()
-        except Exception:
+        except Exception as e:
+            logger.warning("Connection summary unavailable: %s", e)
             conn_summary = None
 
         # 5. Fetch lightweight protocol analytics summary (Phase 11)
         try:
             from backend.services.protocol_service import protocol_service as _proto_svc
             proto_summary = _proto_svc.get_summary().model_dump()
-        except Exception:
+        except Exception as e:
+            logger.warning("Protocol summary unavailable: %s", e)
             proto_summary = None
 
         # 6. Broadcast unified snapshot to all WebSocket clients
@@ -245,6 +305,9 @@ class TelemetryStorageWorker:
             "devices": device_summary,
             "connections": conn_summary,
             "protocols": proto_summary,
+            "storage_ok": storage_ok,
+            # A locked database holds the sample up before it is sent.
+            "age_seconds": round(max(0.0, time.time() - now_ts), 1),
         }
         broadcaster.broadcast_sync(ws_payload)
 
@@ -269,26 +332,44 @@ class TelemetryStorageWorker:
         except Exception as e:
             logger.error(f"[TelemetryStorageWorker] Threat evaluation failed: {e}", exc_info=True)
 
-    def _run_retention_cleanup(self):
+    def _cleanup_if_due(self, force: bool = False):
+        """Removes expired rows, spreading a large backlog over several ticks."""
+        if not force and time.monotonic() - self._last_cleanup_mono < settings.CLEANUP_INTERVAL_SECONDS:
+            return
+        finished = True
+        try:
+            finished = self._run_retention_cleanup(budget_seconds=_CLEANUP_BUDGET_SECONDS)
+        except Exception as e:
+            logger.error(f"[TelemetryStorageWorker] Retention cleanup failed: {e}", exc_info=True)
+        # An unfinished run stays due, so the next tick carries on with it.
+        self._last_cleanup_mono = time.monotonic() if finished else float("-inf")
+
+    def _run_retention_cleanup(self, budget_seconds: float = float("inf")) -> bool:
         """Purges telemetry older than TELEMETRY_RETENTION_DAYS for all time-series tables.
         Keeps alerts and devices separate (lifecycle/stateful entities).
+        Returns False when the time budget ran out before everything was removed.
         """
+        deadline = time.monotonic() + budget_seconds
         cutoff_ts = (datetime.now(timezone.utc) - timedelta(days=settings.TELEMETRY_RETENTION_DAYS)).timestamp()
-        db = SessionLocal()
-        try:
-            db.query(SystemMetricModel).filter(SystemMetricModel.timestamp < cutoff_ts).delete()
-            db.query(NetworkMetricModel).filter(NetworkMetricModel.timestamp < cutoff_ts).delete()
-            db.query(InterfaceMetricModel).filter(InterfaceMetricModel.timestamp < cutoff_ts).delete()
-            db.query(LatencyMetricModel).filter(LatencyMetricModel.timestamp < cutoff_ts).delete()
-            db.query(ProtocolMetricModel).filter(ProtocolMetricModel.timestamp < cutoff_ts).delete()
-            db.commit()
-            logger.info(f"[TelemetryStorageWorker] Retention cleanup completed successfully (cutoff_ts={cutoff_ts}).")
-        except Exception as e:
-            db.rollback()
-            logger.error(f"[TelemetryStorageWorker] Error in retention cleanup transaction: {e}", exc_info=True)
-            raise
-        finally:
-            db.close()
+        removed = 0
+        for model in (
+            SystemMetricModel, NetworkMetricModel, InterfaceMetricModel, LatencyMetricModel, ProtocolMetricModel,
+        ):
+            while True:
+                if self._stop_event.is_set() or time.monotonic() > deadline:
+                    logger.info("[TelemetryStorageWorker] Retention cleanup removed %d rows so far.", removed)
+                    return False
+                with SessionLocal() as db:
+                    oldest = select(model.id).where(model.timestamp < cutoff_ts).limit(_CLEANUP_BATCH)
+                    deleted = db.execute(
+                        delete(model).where(model.id.in_(oldest)).execution_options(synchronize_session=False)
+                    ).rowcount
+                    db.commit()
+                removed += deleted
+                if deleted < _CLEANUP_BATCH:
+                    break
+        logger.info("[TelemetryStorageWorker] Retention cleanup removed %d rows (cutoff_ts=%s).", removed, cutoff_ts)
+        return True
 
 # The threat rules need connection attempts from the headers already captured.
 packet_collector.register_tcp_callback(threat_detector.tcp_activity.record)
