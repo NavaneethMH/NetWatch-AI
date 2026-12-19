@@ -3,6 +3,10 @@
 import sys, os
 sys.path.insert(0, os.path.abspath('.'))
 
+# This script creates tables and starts a device scan; never let it touch the real database.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
+
 from backend.database.session import Base, engine
 from backend.database.models import DeviceModel
 Base.metadata.create_all(bind=engine)

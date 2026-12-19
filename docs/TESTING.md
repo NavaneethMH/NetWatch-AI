@@ -31,6 +31,7 @@ GitHub Actions runs all of these on every pull request, and checks dependencies 
 | Threat and packet-loss rules | `test_detection.py`, `test_phase8_alerts.py` |
 | Storage, retention, collectors, restarts, start and stop, migrations | `test_reliability.py` |
 | Backup and restore, including damaged files and a running server | `test_backup_restore.py` |
+| Tests, scripts and previews never fall back to the real database | `test_database_guard.py`, `test_displayed_data.py` |
 | Dashboard files, launch checks, a real server process | `test_production_mode.py` |
 | Reports and charts | `test_analytics_aggregation.py`, `test_phase12_analytics.py`, `test_displayed_data.py` |
 | Reconnecting, stale data, gaps | `useTelemetry.test.ts` |
@@ -47,7 +48,19 @@ GitHub Actions runs all of these on every pull request, and checks dependencies 
 ## Adding tests
 
 - `backend/tests/conftest.py` points pytest at a temporary database before anything is imported. A script that is run directly must call `use_temporary_database()` from `isolated_db.py` first.
+- Under pytest, or with `NETWATCH_REQUIRE_DATABASE_URL=1`, the backend refuses to start without `NETWATCH_DATABASE_URL` instead of using `backend/database/netwatch.db`. A script that has to read a running server's database, such as `test_phase9_exitgate.py`, needs that database named explicitly.
 - In the frontend, `src/test/helpers.ts` has a fake WebSocket, a fake API and sample messages.
 - After writing a test for a fix, undo the fix once and check that the test fails.
 
-`test_phase7_latency.py::test_6_and_7…` can fail when the first background ping finishes during the test. Run it again before looking for a cause. Scripts named `test_*_exitgate.py` and `smoke_*.py` are older manual checks that pytest skips.
+`test_phase7_latency.py::test_6_and_7…` can fail when the first background ping finishes during the test. Run it again before looking for a cause.
+
+**Unexplained frontend failure, 19 December.** The first `npm test` run after Phase 4 was merged and checked out reported one failed test out of 59. Its name was not recorded. The suite then passed 117 times in a row:
+
+- 14 runs straight after.
+- 25 normal runs.
+- 15 runs with every CPU core busy.
+- 24 runs, six suites at a time.
+- 30 runs with the test order shuffled.
+- 9 runs with module loading slowed by up to 400 ms.
+
+None reproduced it, and the cause is not known. It is not fixed. If a frontend test fails, keep the full `npx vitest run` output so the test can be named. Scripts named `test_*_exitgate.py` and `smoke_*.py` are older manual checks that pytest skips.

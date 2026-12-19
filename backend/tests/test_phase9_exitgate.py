@@ -2,9 +2,15 @@
 """Phase 9 Exit-Gate Verification Suite.
 Tests all 15 verification requirements from the Phase 9 spec.
 Connects to the live server at http://127.0.0.1:8000.
+
+It also reads the server's database, so set NETWATCH_DATABASE_URL (or backend/.env)
+to that database. It only reads it, and will not fall back to the default file.
 """
+import os
 import sys
 import time
+
+os.environ["NETWATCH_REQUIRE_DATABASE_URL"] = "1"
 import requests
 import json
 

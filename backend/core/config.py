@@ -1,6 +1,7 @@
 """NetWatch AI Core Configuration"""
 import ipaddress
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,6 +21,24 @@ def _env_bool(name: str, default: bool) -> bool:
     if raw is None or not raw.strip():
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _database_url() -> str:
+    """The configured database, or the default file beside the code.
+
+    Tests, test scripts and previews must never land on the operator's database by
+    accident. They set NETWATCH_REQUIRE_DATABASE_URL, and anything running under
+    pytest counts as such a context, so a missing NETWATCH_DATABASE_URL stops them.
+    """
+    configured = os.getenv("NETWATCH_DATABASE_URL", "").strip()
+    if configured:
+        return configured
+    if _env_bool("NETWATCH_REQUIRE_DATABASE_URL", False) or "pytest" in sys.modules:
+        raise RuntimeError(
+            "NETWATCH_DATABASE_URL is not set. Tests and previews must name their own "
+            "database, so they never write to the real one."
+        )
+    return f"sqlite:///{BASE_DIR}/database/netwatch.db"
 
 
 _NUMERIC_DETECTION_SETTINGS = (
@@ -229,9 +248,7 @@ class Settings:
         )
         self.TELEMETRY_RETENTION_DAYS = _env_number("TELEMETRY_RETENTION_DAYS", 7)
 
-        self.DATABASE_URL = os.getenv("NETWATCH_DATABASE_URL", "").strip() or (
-            f"sqlite:///{BASE_DIR}/database/netwatch.db"
-        )
+        self.DATABASE_URL = _database_url()
         self.SQLITE_URL = self.DATABASE_URL
 
         cors_raw = os.getenv("NETWATCH_CORS_ORIGINS") or os.getenv("CORS_ORIGINS", "")
