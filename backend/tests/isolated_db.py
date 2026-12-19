@@ -22,6 +22,8 @@ def use_temporary_database() -> None:
     path = os.path.join(directory.name, "netwatch.db").replace("\\", "/")
     # A real environment variable wins over backend/.env.
     os.environ["NETWATCH_DATABASE_URL"] = f"sqlite:///{path}"
+    # Should anything clear it later, stop instead of falling back to the real database.
+    os.environ["NETWATCH_REQUIRE_DATABASE_URL"] = "1"
 
     def cleanup() -> None:
         session = sys.modules.get("backend.database.session")
