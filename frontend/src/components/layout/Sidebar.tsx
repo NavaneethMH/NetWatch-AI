@@ -147,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="noc-sidebar-footer">
         <div className="noc-host-chip">
-          <span className="noc-host-label">HOST</span>
+          <span className="noc-host-label">Dashboard address</span>
           <span className="noc-host-val mono">{window.location.hostname || 'localhost'}</span>
         </div>
       </div>

@@ -51,8 +51,8 @@
 
 .dist-segment--tcp   { background: var(--accent-cyan, #00e5ff); }
 .dist-segment--udp   { background: var(--status-warning, var(--status-warning)); }
-.dist-segment--icmp  { background: #a855f7; }
-.dist-segment--other { background: #64748b; }
+.dist-segment--icmp  { background: var(--accent-purple); }
+.dist-segment--other { background: var(--text-dim); }
 
 .dist-segment--ipv4  { background: #3b82f6; }
 .dist-segment--ipv6  { background: var(--status-ok); }
@@ -115,3 +115,6 @@
   line-height: 1.5;
   margin: 0;
 }
+
+/* Counts from an old window stay readable but visibly not current. */
+.protocols-grid.is-stale .protocol-card { opacity: 0.6; }

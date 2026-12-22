@@ -1,3 +1,5 @@
+import type { AlertItemData } from '../types/telemetry';
+
 /**
  * The one severity scale the UI shows (see .ux-profile.md). The backend emits
  * CRITICAL, WARNING, MEDIUM and INFO; they map onto Critical, High, Medium and Low.
@@ -39,4 +41,9 @@ export function toSeverity(raw: string | null | undefined): SeverityLevel {
     default:
       return 'low';
   }
+}
+
+/** Most severe first, then the most recently seen. */
+export function bySeverity(a: AlertItemData, b: AlertItemData): number {
+  return SEVERITY_RANK[toSeverity(a.severity)] - SEVERITY_RANK[toSeverity(b.severity)] || b.last_seen_at - a.last_seen_at;
 }

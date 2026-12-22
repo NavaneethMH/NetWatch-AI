@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { Bell, CheckCircle2, Eye, Check, RefreshCw, SearchX, AlertCircle } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Bell, CheckCircle2, Eye, Check, RefreshCw, Search, SearchX, AlertCircle, Info } from 'lucide-react';
 import type { AlertItemData, AlertSummaryData } from '../types/telemetry';
 import { useApiData } from '../hooks/useApiData';
 import { apiFetch } from '../utils/api';
 import { describeLoadError, isTimeout, readJsonOrThrow } from '../utils/loadError';
-import { SEVERITY_BACKEND, SEVERITY_LABEL, toSeverity } from '../utils/severity';
+import { bySeverity, SEVERITY_BACKEND, SEVERITY_LABEL, toSeverity } from '../utils/severity';
 import type { SeverityLevel } from '../utils/severity';
 import { AlertTrend } from '../components/charts/AlertTrend';
 import { LoadFailure } from '../components/ui/LoadFailure';
@@ -19,16 +19,22 @@ interface AlertsPageProps {
   onOpenAuth: () => void;
 }
 
-type StatusFilter = 'ALL' | 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+type StatusFilter = 'ACTIVE' | 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'ALL';
 type SeverityFilter = 'ALL' | SeverityLevel;
 type CategoryFilter = 'ALL' | 'threat' | 'connectivity' | 'host' | 'monitoring';
 
 const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
-  { value: 'ALL', label: 'All' },
+  { value: 'ACTIVE', label: 'Active' },
   { value: 'OPEN', label: 'New' },
   { value: 'ACKNOWLEDGED', label: 'Acknowledged' },
   { value: 'RESOLVED', label: 'Resolved' },
+  { value: 'ALL', label: 'All' },
 ];
+
+/** Each list asks for at most this many alerts, newest first. */
+const ALERT_LIMIT = 150;
+
+type AlertList = { items: AlertItemData[] };
 
 const SEVERITY_OPTIONS: { value: SeverityFilter; label: string }[] = [
   { value: 'ALL', label: 'All' },
@@ -83,20 +89,57 @@ const AlertTime: React.FC<{ at: number }> = ({ at }) => {
 const fmtValue = (v: number | null, digits = 1) => (v === null ? '—' : v.toFixed(digits));
 
 export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAuth }) => {
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ACTIVE');
+  const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
   const [selectedAlert, setSelectedAlert] = useState<AlertItemData | null>(null);
   const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
 
-  const params = new URLSearchParams({ limit: '150' });
-  if (statusFilter !== 'ALL') params.append('status', statusFilter);
-  if (severityFilter !== 'ALL') params.append('severity', SEVERITY_BACKEND[severityFilter]);
-  if (categoryFilter !== 'ALL') params.append('category', categoryFilter);
-  const { data, error: loadError, isLoading, isOutdated, refresh: fetchAlerts, update } =
-    useApiData<{ items: AlertItemData[] }>(`/api/alerts?${params}`, 'alerts', 5000);
-  const alerts = data?.items ?? [];
+  const pathFor = (status: string | null) => {
+    const params = new URLSearchParams({ limit: String(ALERT_LIMIT) });
+    if (status) params.append('status', status);
+    if (severityFilter !== 'ALL') params.append('severity', SEVERITY_BACKEND[severityFilter]);
+    if (categoryFilter !== 'ALL') params.append('category', categoryFilter);
+    return `/api/alerts?${params}`;
+  };
+  // "Active" is new plus acknowledged: the API filters one status at a time.
+  const isActive = statusFilter === 'ACTIVE';
+  const first = useApiData<AlertList>(
+    pathFor(isActive ? 'OPEN' : statusFilter === 'ALL' ? null : statusFilter), 'alerts', 5000,
+  );
+  const second = useApiData<AlertList>(isActive ? pathFor('ACKNOWLEDGED') : null, 'alerts', 5000);
+
+  const loadError = first.error ?? (isActive ? second.error : null);
+  const isLoading = first.isLoading || (isActive && second.isLoading);
+  const isOutdated = first.isOutdated || (isActive && second.isOutdated);
+  const fetchAlerts = () => {
+    first.refresh();
+    if (isActive) second.refresh();
+  };
+  const update = (change: (prev: AlertList) => AlertList) => {
+    first.update(change);
+    if (isActive) second.update(change);
+  };
+
+  const listed = useMemo<AlertItemData[] | null>(() => {
+    if (!first.data || (isActive && !second.data)) return null;
+    if (!isActive) return first.data.items;
+    const byId = new Map([...first.data.items, ...second.data!.items].map(a => [a.id, a]));
+    return [...byId.values()].sort(bySeverity);
+  }, [first.data, second.data, isActive]);
+  const data = listed;
+  // The API never says how many more there are, so a full list means "maybe more".
+  const capped = (first.data?.items.length ?? 0) >= ALERT_LIMIT || (listed?.length ?? 0) > ALERT_LIMIT
+    || (isActive && (second.data?.items.length ?? 0) >= ALERT_LIMIT);
+
+  const query = search.trim().toLowerCase();
+  const alerts = useMemo(() => {
+    const items = (listed ?? []).slice(0, ALERT_LIMIT);
+    if (!query) return items;
+    return items.filter(a => [a.title, a.message, a.source, a.type].some(v => v.toLowerCase().includes(query)));
+  }, [listed, query]);
   const hasLoaded = data !== null || loadError !== null;
 
   const handleAcknowledge = async (alert: AlertItemData) => {
@@ -122,11 +165,20 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
     }
   };
 
-  const filtersActive = statusFilter !== 'ALL' || severityFilter !== 'ALL' || categoryFilter !== 'ALL';
+  const filtersActive = statusFilter !== 'ACTIVE' || severityFilter !== 'ALL' || categoryFilter !== 'ALL' || query !== '';
   const clearFilters = () => {
     setCategoryFilter('ALL');
-    setStatusFilter('ALL');
+    setStatusFilter('ACTIVE');
     setSeverityFilter('ALL');
+    setSearch('');
+  };
+
+  const statusCount = (value: StatusFilter): number | null => {
+    if (!alertsSummary) return null;
+    if (value === 'ACTIVE') return alertsSummary.total_active;
+    if (value === 'OPEN') return alertsSummary.open_count;
+    if (value === 'ACKNOWLEDGED') return alertsSummary.acknowledged_count;
+    return null; // The live summary only counts active alerts.
   };
 
   const renderBody = () => {
@@ -163,14 +215,14 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
         <StateMessage
           icon={CheckCircle2}
           tone="ok"
-          title="No alerts"
-          body="Every monitored condition is within its threshold. Alerts appear here as soon as a rule fires."
+          title="No active alerts"
+          body="Every monitored condition is within its limit. Alerts appear here as soon as a rule fires. Resolved alerts are under Resolved."
         />
       );
     }
     return (
       <div className="noc-table-scroll">
-        <table className="noc-data-table">
+        <table className="noc-data-table alerts-table">
           <thead>
             <tr>
               <th>Severity</th>
@@ -190,20 +242,20 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
               const level = toSeverity(a.severity);
               return (
                 <tr key={a.id} className={`noc-alert-row ${a.status.toLowerCase()} sev-${level} sev-rail`}>
-                  <td><SeverityBadge severity={level} /></td>
-                  <td>
+                  <td data-label="Severity"><SeverityBadge severity={level} /></td>
+                  <td data-label="Alert" className="alerts-table__alert">
                     <div className="noc-alert-title">{a.title}</div>
                     <div className="noc-alert-msg">{a.message}</div>
                   </td>
-                  <td><span className="mono">{a.source}</span></td>
-                  <td>
+                  <td data-label="Source"><span className="mono">{a.source}</span></td>
+                  <td data-label="Observed / limit">
                     <div className="noc-metric-val mono">
                       {fmtValue(a.observed_value)}
                       {a.threshold_value !== null && <span className="noc-thresh-val"> / {fmtValue(a.threshold_value)}</span>}
                     </div>
                   </td>
-                  <td><AlertTime at={a.opened_at} /></td>
-                  <td>
+                  <td data-label="Opened"><AlertTime at={a.opened_at} /></td>
+                  <td data-label="Last seen">
                     <AlertTime at={a.last_seen_at} />
                     {a.occurrence_count > 1 && (
                       <span className="noc-count-badge mono" aria-label={`seen ${a.occurrence_count} times`}>
@@ -211,8 +263,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
                       </span>
                     )}
                   </td>
-                  <td><StatusBadge status={a.status} /></td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td data-label="Status"><StatusBadge status={a.status} /></td>
+                  <td className="alerts-table__actions">
                     <div className="noc-actions-cell">
                       {a.status === 'OPEN' && (
                         <button
@@ -291,6 +343,20 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
       <AlertTrend />
 
       <div className="noc-card noc-filter-bar" role="group" aria-label="Filter alerts">
+        <div className="noc-filter-bar__group" style={{ flex: '1 1 220px' }}>
+          <label className="noc-filter-bar__label" htmlFor="alerts-search">Search</label>
+          <div className="noc-input-icon">
+            <Search size={14} aria-hidden="true" />
+            <input
+              id="alerts-search"
+              type="search"
+              placeholder="Title, source or rule"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className="devices-search-input"
+            />
+          </div>
+        </div>
         <div className="noc-filter-bar__group">
           <span className="noc-filter-bar__label" id="alerts-category-label">Category</span>
           <div className="seg" role="group" aria-labelledby="alerts-category-label">
@@ -310,17 +376,21 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
         <div className="noc-filter-bar__group">
           <span className="noc-filter-bar__label" id="alerts-status-label">Status</span>
           <div className="seg" role="group" aria-labelledby="alerts-status-label">
-            {STATUS_OPTIONS.map(o => (
-              <button
-                key={o.value}
-                type="button"
-                className="seg__btn"
-                aria-pressed={statusFilter === o.value}
-                onClick={() => setStatusFilter(o.value)}
-              >
-                {o.label}
-              </button>
-            ))}
+            {STATUS_OPTIONS.map(o => {
+              const n = statusCount(o.value);
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  className="seg__btn"
+                  aria-pressed={statusFilter === o.value}
+                  onClick={() => setStatusFilter(o.value)}
+                >
+                  {o.label}
+                  {n !== null && <>{' '}<span className="seg__count mono">{n}</span></>}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="noc-filter-bar__group">
@@ -355,6 +425,17 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({ alertsSummary, onOpenAut
           <AlertCircle size={14} aria-hidden="true" />
           <span>{loadError.title}. Showing the last alerts that loaded.</span>
         </div>
+      )}
+
+      {hasLoaded && data && (
+        <p className="alerts-count" aria-live="polite">
+          {query ? `${alerts.length} of ${data.length} loaded alerts match "${search.trim()}". ` : `Showing ${alerts.length} ${alerts.length === 1 ? 'alert' : 'alerts'}. `}
+          {capped && (
+            <span className="alerts-count__cap">
+              <Info size={12} aria-hidden="true" /> Only the {ALERT_LIMIT} most recent alerts are shown. Narrow the filters to see older ones.
+            </span>
+          )}
+        </p>
       )}
 
       <div className="noc-card noc-table-card">{renderBody()}</div>

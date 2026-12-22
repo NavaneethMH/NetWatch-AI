@@ -1,135 +1,79 @@
 import React from 'react';
 import type { LatencySnapshot } from '../../types/telemetry';
-import { Activity, ShieldCheck, AlertTriangle, XCircle, Clock } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { formatWhen } from '../../utils/formatters';
 
 interface NetworkQualitySectionProps {
   latency: LatencySnapshot | null;
   isOffline: boolean;
 }
 
-export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({
-  latency,
-  isOffline
-}) => {
-  const getStatusBadge = () => {
-    if (isOffline) {
-      return (
-        <span className="noc-status-badge badge-offline">
-          <XCircle size={12} /> OFFLINE
-        </span>
-      );
-    }
-    if (latency?.is_stale) {
-      return (
-        <span className="noc-status-badge badge-stale" style={{ backgroundColor: 'rgba(234, 179, 8, 0.15)', color: '#eab308' }}>
-          <AlertTriangle size={12} /> STALE
-        </span>
-      );
-    }
-    switch (latency?.status) {
-      case 'LIVE':
-        return (
-          <span className="noc-status-badge badge-live">
-            <ShieldCheck size={12} /> LIVE (100% REACHABLE)
-          </span>
-        );
-      case 'PARTIAL':
-        return (
-          <span className="noc-status-badge badge-delayed" style={{ backgroundColor: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}>
-            <AlertTriangle size={12} /> PARTIAL LOSS
-          </span>
-        );
-      case 'UNREACHABLE':
-        return (
-          <span className="noc-status-badge badge-offline" style={{ backgroundColor: 'var(--status-critical-bg)', color: 'var(--status-critical)' }}>
-            <XCircle size={12} /> UNREACHABLE
-          </span>
-        );
-      case 'ERROR':
-        return (
-          <span className="noc-status-badge badge-offline" style={{ backgroundColor: 'var(--status-critical-bg)', color: 'var(--status-critical)' }}>
-            <AlertTriangle size={12} /> PROBE ERROR
-          </span>
-        );
-      default:
-        return (
-          <span className="noc-status-badge badge-connecting">
-            <Clock size={12} /> INITIALIZING
-          </span>
-        );
-    }
-  };
+type Tone = 'ok' | 'warning' | 'critical' | 'info';
 
-  const probeTimeStr = latency?.timestamp && latency.timestamp > 0 
-    ? new Date(latency.timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : '—';
+/** The probe's state as one labelled badge. Values below stay neutral. */
+function probeState(latency: LatencySnapshot | null, isOffline: boolean): { tone: Tone; label: string; Icon: React.ElementType } {
+  if (isOffline) return { tone: 'critical', label: 'No live data', Icon: XCircle };
+  if (!latency) return { tone: 'info', label: 'Waiting for the first probe', Icon: Clock };
+  if (latency.is_stale) return { tone: 'warning', label: 'Probe results out of date', Icon: AlertTriangle };
+  switch (latency.status) {
+    case 'LIVE': return { tone: 'ok', label: 'Reachable', Icon: CheckCircle2 };
+    case 'PARTIAL': return { tone: 'warning', label: 'Some probes lost', Icon: AlertTriangle };
+    case 'UNREACHABLE': return { tone: 'critical', label: 'Unreachable', Icon: XCircle };
+    case 'ERROR': return { tone: 'critical', label: 'Probe failed', Icon: AlertTriangle };
+    default: return { tone: 'info', label: 'Warming up', Icon: Clock };
+  }
+}
+
+const ms = (v: number | null | undefined, digits = 1) => (typeof v === 'number' && Number.isFinite(v) ? `${v.toFixed(digits)} ms` : '—');
+
+export const NetworkQualitySection: React.FC<NetworkQualitySectionProps> = ({ latency, isOffline }) => {
+  const { tone, label, Icon } = probeState(latency, isOffline);
+  const show = !isOffline && latency !== null;
+  const loss = latency?.packet_loss_percent;
 
   return (
-    <div className="noc-card" style={{ marginBottom: '24px' }}>
+    <section className={`noc-card${isOffline ? ' is-stale' : ''}`} aria-labelledby="quality-title">
       <div className="noc-card-header">
-        <div className="noc-card-title">
-          <Activity size={16} color="#f43f5e" />
-          <span>Network quality & real probes</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {getStatusBadge()}
-        </div>
+        <h2 className="noc-card-title" id="quality-title">
+          <Activity size={16} aria-hidden="true" />
+          <span>Connection quality</span>
+        </h2>
+        <span className={`noc-status-badge tone-${tone}`}>
+          <Icon size={12} aria-hidden="true" /> {label}
+        </span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '16px', marginTop: '8px' }}>
+      <dl className="noc-quality-grid">
         <div>
-          <div className="noc-table-cell-sub">Probe target</div>
-          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, color: 'var(--noc-text-primary, #f1f5f9)', marginTop: '4px' }}>
-            {latency?.target || '—'}
-          </div>
+          <dt>Probe target</dt>
+          <dd className="mono">{latency?.target || '—'}</dd>
         </div>
-
         <div>
-          <div className="noc-table-cell-sub">Reachability</div>
-          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '4px', color: latency?.is_reachable ? 'var(--status-ok)' : 'var(--status-critical)' }}>
-            {isOffline ? 'OFFLINE' : latency ? (latency.is_reachable ? 'REACHABLE' : 'UNREACHABLE') : '—'}
-          </div>
+          <dt>Average latency</dt>
+          <dd className="mono">{show ? ms(latency.latency_avg_ms) : '—'}</dd>
         </div>
-
         <div>
-          <div className="noc-table-cell-sub">Average latency</div>
-          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, color: '#f43f5e', marginTop: '4px' }}>
-            {isOffline || latency?.latency_avg_ms === null || latency?.latency_avg_ms === undefined 
-              ? '—' 
-              : `${latency.latency_avg_ms.toFixed(1)} ms`}
-          </div>
+          <dt>Min / max latency</dt>
+          <dd className="mono">
+            {show && latency.latency_min_ms != null && latency.latency_max_ms != null
+              ? `${ms(latency.latency_min_ms, 0)} / ${ms(latency.latency_max_ms, 0)}`
+              : '—'}
+          </dd>
         </div>
-
         <div>
-          <div className="noc-table-cell-sub">Min / max latency</div>
-          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, color: 'var(--noc-text-primary, #f1f5f9)', marginTop: '4px' }}>
-            {isOffline || latency?.latency_min_ms === null || latency?.latency_min_ms === undefined || latency?.latency_max_ms === null || latency?.latency_max_ms === undefined
-              ? '—'
-              : `${latency.latency_min_ms.toFixed(0)} ms / ${latency.latency_max_ms.toFixed(0)} ms`}
-          </div>
+          <dt>Packet loss</dt>
+          <dd className="mono">{show && typeof loss === 'number' ? `${loss.toFixed(1)}%` : '—'}</dd>
         </div>
-
         <div>
-          <div className="noc-table-cell-sub">Packet loss</div>
-          <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '4px', color: latency?.packet_loss_percent === 0 ? 'var(--status-ok)' : latency?.packet_loss_percent ? 'var(--status-critical)' : 'inherit' }}>
-            {isOffline || latency?.packet_loss_percent === null || latency?.packet_loss_percent === undefined
-              ? '—'
-              : `${latency.packet_loss_percent.toFixed(1)}%`}
-          </div>
-        </div>
-
-        <div>
-          <div className="noc-table-cell-sub">Last probe time</div>
-          <div className="mono" style={{ fontSize: '14px', color: 'var(--noc-text-secondary, #94a3b8)', marginTop: '4px' }}>
-            {probeTimeStr}
-            {latency?.probe_age_seconds !== null && latency?.probe_age_seconds !== undefined && !isOffline && (
-              <span style={{ marginLeft: '4px', fontSize: '12px' }}>
-                ({latency.probe_age_seconds.toFixed(0)}s ago)
-              </span>
+          <dt>Last probe</dt>
+          <dd className="mono">
+            {latency?.timestamp ? formatWhen(latency.timestamp, true) : '—'}
+            {show && latency.probe_age_seconds != null && (
+              <span className="noc-quality-age"> ({latency.probe_age_seconds.toFixed(0)} s ago)</span>
             )}
-          </div>
+          </dd>
         </div>
-      </div>
-    </div>
+      </dl>
+    </section>
   );
 };

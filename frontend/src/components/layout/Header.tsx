@@ -15,6 +15,8 @@ import type { ConnectionState } from '../../types/telemetry';
 
 interface HeaderProps {
   connState: ConnectionState;
+  /** The stream was refused for lack of a session: the backend is up, access is not. */
+  signedOut: boolean;
   storageOk: boolean;
   /** Null when unknown; the badge is hidden rather than guessed. */
   activeInterface: string | null;
@@ -29,6 +31,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   connState,
+  signedOut,
   storageOk,
   activeInterface,
   lastSyncFormatted,
@@ -72,10 +75,10 @@ export const Header: React.FC<HeaderProps> = ({
         )}
 
         {/* The banner explains a storage failure; a green badge beside it would deny it. */}
-        {storageOk && (
-          <div className="noc-badge noc-badge-db" title="Telemetry is stored in a local SQLite database">
+        {storageOk && !signedOut && (
+          <div className="noc-badge noc-badge-db" title="Samples are being saved to the local database">
             <Database size={12} color="var(--status-ok)" aria-hidden="true" />
-            <span>SQLite WAL</span>
+            <span>Saving</span>
           </div>
         )}
 
@@ -84,7 +87,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="noc-badge badge-live" title="Receiving live updates">
               <span className="pulse-dot" aria-hidden="true"></span>
               <Wifi size={12} aria-hidden="true" />
-              <span>LIVE</span>
+              <span>Live</span>
             </div>
           )}
 
@@ -102,7 +105,14 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {connState === 'OFFLINE' && (
+          {connState === 'OFFLINE' && signedOut && (
+            <div className="noc-badge" title="Sign in to receive live updates">
+              <Key size={12} aria-hidden="true" />
+              <span>Signed out</span>
+            </div>
+          )}
+
+          {connState === 'OFFLINE' && !signedOut && (
             <div className="noc-badge badge-critical" title="Not receiving live updates">
               <span className="pulse-dot" style={{ backgroundColor: 'var(--status-critical)' }} aria-hidden="true"></span>
               <WifiOff size={12} aria-hidden="true" />

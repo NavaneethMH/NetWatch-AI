@@ -1,91 +1,111 @@
 import React, { useState } from 'react';
-import type { 
-  SystemTelemetry, 
-  NetworkThroughput, 
+import type {
+  AlertSummaryData,
   ChartDataPoint,
-  LatencySnapshot,
+  ConnectionState,
+  ConnectionSummary,
+  DeviceSummary,
   HealthScoreData,
-  MetricHistory
+  LatencySnapshot,
+  MetricHistory,
+  NetworkThroughput,
+  ProtocolSummary,
+  SystemTelemetry,
 } from '../types/telemetry';
-import { MetricBanner } from '../components/metrics/MetricBanner';
 import { LayoutDashboard } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
+import { MetricBanner } from '../components/metrics/MetricBanner';
 import { LazyThroughputChart } from '../components/charts/LazyThroughputChart';
 import type { TimeRangeOption } from '../components/charts/ThroughputChart';
 import { useThroughputHistory } from '../hooks/useThroughputHistory';
-import { NetworkTotalsGrid } from '../components/metrics/NetworkTotalsGrid';
-import { InterfacesTable } from '../components/tables/InterfacesTable';
 import { NetworkQualitySection } from '../components/metrics/NetworkQualitySection';
 import { NetworkHealthModule } from '../components/metrics/NetworkHealthModule';
+import { MonitoringStatus } from '../components/overview/MonitoringStatus';
+import { SecurityStatus } from '../components/overview/SecurityStatus';
+import { NetworkGlance } from '../components/overview/NetworkGlance';
 
 interface OverviewPageProps {
   system: SystemTelemetry | null;
   network: NetworkThroughput | null;
   latency: LatencySnapshot | null;
   health: HealthScoreData | null;
+  alerts: AlertSummaryData | null;
+  devices: DeviceSummary | null;
+  connections: ConnectionSummary | null;
+  protocols: ProtocolSummary | null;
+  connState: ConnectionState;
+  storageOk: boolean;
+  activeInterface: string | null;
   liveChartPoints: ChartDataPoint[];
   isOffline: boolean;
   metricHistory?: MetricHistory;
   onOpenAuth: () => void;
 }
 
-export const OverviewPage: React.FC<OverviewPageProps> = ({
-  system,
-  network,
-  latency,
-  health,
-  liveChartPoints,
-  isOffline,
-  metricHistory,
-  onOpenAuth
-}) => {
+/**
+ * The operator's first questions, in order: is monitoring working, is anything
+ * suspicious, how is the host and its network, and what is the traffic doing.
+ */
+export const OverviewPage: React.FC<OverviewPageProps> = props => {
+  const { system, network, latency, isOffline } = props;
   const [selectedRange, setSelectedRange] = useState<TimeRangeOption>('LIVE');
   const history = useThroughputHistory(selectedRange, isOffline);
-
-  const activeChartData = selectedRange === 'LIVE' ? liveChartPoints : history.points;
+  const chartData = selectedRange === 'LIVE' ? props.liveChartPoints : history.points;
 
   return (
     <div className="noc-page-container">
       <PageHeader
         icon={LayoutDashboard}
         title="Overview"
-        subtitle="Live health of this host and its network, updated every 2 seconds."
-      />
-      <MetricBanner 
-        system={system} 
-        network={network} 
-        latency={latency}
-        isOffline={isOffline}
-        liveChartPoints={liveChartPoints}
-        metricHistory={metricHistory}
+        subtitle="Live state of this host and its network, updated every 2 seconds."
       />
 
-      <NetworkHealthModule
-        health={health}
+      <MonitoringStatus
+        connState={props.connState}
         isOffline={isOffline}
+        storageOk={props.storageOk}
+        network={network}
+        latency={latency}
+        connections={props.connections}
+        protocols={props.protocols}
+        devices={props.devices}
       />
 
-      <NetworkQualitySection
+      <div className="overview-pair">
+        <SecurityStatus summary={props.alerts} isOffline={isOffline} />
+        <NetworkHealthModule health={props.health} isOffline={isOffline} />
+      </div>
+
+      <MetricBanner
+        system={system}
+        network={network}
         latency={latency}
         isOffline={isOffline}
+        liveChartPoints={props.liveChartPoints}
+        metricHistory={props.metricHistory}
       />
 
       <LazyThroughputChart
-        data={activeChartData}
+        data={chartData}
         selectedRange={selectedRange}
         onRangeChange={setSelectedRange}
         isLoading={history.isLoading}
         error={history.error}
         onRetry={history.retry}
-        onOpenAuth={onOpenAuth}
+        onOpenAuth={props.onOpenAuth}
       />
 
-      <div className="noc-grid-two">
-        <NetworkTotalsGrid totals={system?.network_totals} />
-        <InterfacesTable 
-          interfaces={system?.interfaces || []} 
-          throughputList={network?.interfaces || []}
+      <div className="overview-pair">
+        <NetworkGlance
+          activeInterface={props.activeInterface}
+          adapterCount={system ? system.interfaces.length : null}
+          totals={system?.network_totals}
+          devices={props.devices}
+          connections={props.connections}
+          protocols={props.protocols}
+          isOffline={isOffline}
         />
+        <NetworkQualitySection latency={latency} isOffline={isOffline} />
       </div>
     </div>
   );
