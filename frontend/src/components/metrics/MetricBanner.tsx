@@ -15,7 +15,7 @@ import type {
   ChartDataPoint,
   MetricHistory,
 } from '../../types/telemetry';
-import { formatBytes, formatUptime } from '../../utils/formatters';
+import { formatBytes, formatUptime, formatWhen, rateParts } from '../../utils/formatters';
 import { LiveValue, Skeleton, Sparkline } from './Sparkline';
 
 interface MetricBannerProps {
@@ -48,9 +48,13 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
     return <Skeleton width={width} />;
   };
 
-  const networkUnit = isOffline
+  // The unit slot says why a value is missing or old; otherwise it is the rate's unit.
+  const networkNote = isOffline
     ? (network ? 'last known' : '')
-    : network?.status === 'WARMING_UP' ? 'warming up' : network?.status === 'RESET' ? 'reset' : network?.status === 'STALE' ? 'no reading' : 'Mbps';
+    : network?.status === 'WARMING_UP' ? 'warming up' : network?.status === 'RESET' ? 'reset' : network?.status === 'STALE' ? 'no reading' : null;
+  const [dlValue, dlUnit] = rateParts(network?.download_mbps);
+  const [ulValue, ulUnit] = rateParts(network?.upload_mbps);
+  const interval = network?.sample_interval_seconds ? `every ${network.sample_interval_seconds.toFixed(1)} s` : '';
 
   const latencyValue = isNum(latency?.latency_last_ms) ? latency.latency_last_ms : latency?.latency_avg_ms;
   const latencyUnit = isOffline
@@ -75,15 +79,13 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
             <TrendingDown size={14} className="color-dl" aria-hidden="true" />
             <span>Download</span>
           </div>
-          <span className="noc-cell-delta mono">
-            {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : ''}
-          </span>
+          <span className="noc-cell-delta">{interval}</span>
         </div>
         <div className="noc-cell-body">
           <LiveValue value={network?.download_mbps} minDelta={1} className="noc-cell-value mono color-dl">
-            {show(isNum(network?.download_mbps), () => network!.download_mbps!.toFixed(3), '6ch')}
+            {show(isNum(network?.download_mbps), () => dlValue, '6ch')}
           </LiveValue>
-          <span className="noc-cell-unit">{networkUnit}</span>
+          <span className="noc-cell-unit">{networkNote ?? dlUnit}</span>
         </div>
         <Sparkline values={liveChartPoints.map(p => p.download)} color="var(--color-dl)" min={0} />
         <div className="noc-cell-sub mono">
@@ -97,15 +99,13 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
             <TrendingUp size={14} className="color-ul" aria-hidden="true" />
             <span>Upload</span>
           </div>
-          <span className="noc-cell-delta mono">
-            {network?.sample_interval_seconds ? `Δt: ${network.sample_interval_seconds}s` : ''}
-          </span>
+          <span className="noc-cell-delta">{interval}</span>
         </div>
         <div className="noc-cell-body">
           <LiveValue value={network?.upload_mbps} minDelta={1} className="noc-cell-value mono color-ul">
-            {show(isNum(network?.upload_mbps), () => network!.upload_mbps!.toFixed(3), '6ch')}
+            {show(isNum(network?.upload_mbps), () => ulValue, '6ch')}
           </LiveValue>
-          <span className="noc-cell-unit">{networkUnit}</span>
+          <span className="noc-cell-unit">{networkNote ?? ulUnit}</span>
         </div>
         <Sparkline values={liveChartPoints.map(p => p.upload)} color="var(--color-ul)" min={0} />
         <div className="noc-cell-sub mono">
@@ -142,7 +142,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <Cpu size={14} color="#a78bfa" aria-hidden="true" />
-            <span>CPU utilization</span>
+            <span>CPU</span>
           </div>
           <span className="noc-cell-sub-info">
             {system?.cpu.core_count_logical ? `${system.cpu.core_count_logical} cores` : ''}
@@ -163,7 +163,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <Layers size={14} color="#60a5fa" aria-hidden="true" />
-            <span>System RAM</span>
+            <span>Memory</span>
           </div>
           <span className="noc-cell-sub-info mono">
             {system && isNum(ram) ? `${formatBytes(system.memory.used_bytes)} / ${formatBytes(system.memory.total_bytes)}` : ''}
@@ -179,7 +179,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
           <div
             className="noc-mini-bar-fill"
             style={{
-              width: isNum(ram) ? `${Math.min(100, Math.max(3, ram))}%` : '0%',
+              width: isNum(ram) ? `${Math.min(100, Math.max(0, ram))}%` : '0%',
               backgroundColor: '#60a5fa'
             }}
           />
@@ -190,7 +190,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         <div className="noc-cell-header">
           <div className="noc-cell-title">
             <HardDrive size={14} color="#34d399" aria-hidden="true" />
-            <span>Disk storage</span>
+            <span>Disk</span>
           </div>
           <span className="noc-cell-sub-info mono">{system?.disk.mount_point ?? ''}</span>
         </div>
@@ -204,7 +204,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
           <div
             className="noc-mini-bar-fill"
             style={{
-              width: isNum(disk) ? `${Math.min(100, Math.max(3, disk))}%` : '0%',
+              width: isNum(disk) ? `${Math.min(100, Math.max(0, disk))}%` : '0%',
               backgroundColor: '#34d399'
             }}
           />
@@ -225,7 +225,7 @@ export const MetricBanner: React.FC<MetricBannerProps> = ({
         </div>
         <div className="noc-cell-sub mono">
           {system
-            ? `Booted ${new Date(system.boot_time_timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+            ? `Started ${formatWhen(system.boot_time_timestamp)}`
             : ''}
         </div>
       </div>

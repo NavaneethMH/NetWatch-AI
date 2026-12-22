@@ -3,13 +3,13 @@ import { useApiData } from '../hooks/useApiData';
 import {
   AreaChart, Area, LineChart, Line, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
-  ResponsiveContainer, PieChart, Pie, Cell, ReferenceLine,
+  ResponsiveContainer, PieChart, Pie, Cell,
 } from 'recharts';
 import type {
   AnalyticsCoverage, TimeSeriesResponse, AnalyticsReport,
   NetworkHistoryItem, SystemHistoryItem,
 } from '../types/telemetry';
-import { formatBytes } from '../utils/formatters';
+import { axisTime, formatBytes } from '../utils/formatters';
 import { withGaps } from '../utils/withGaps';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Tooltip as Tip } from '../components/ui/Tooltip';
@@ -33,13 +33,13 @@ const RANGE_OPTIONS = [
 ];
 
 const TABLE_LABELS: Record<string, string> = {
-  system_metrics: 'System Telemetry',
-  network_metrics: 'Network Throughput',
-  interface_metrics: 'Interface Metrics',
-  latency_metrics: 'Latency Probes',
-  protocol_metrics: 'Protocol Windows',
-  alerts: 'Alert Events',
-  devices: 'Known Devices',
+  system_metrics: 'System samples',
+  network_metrics: 'Network samples',
+  interface_metrics: 'Adapter samples',
+  latency_metrics: 'Latency probes',
+  protocol_metrics: 'Protocol windows',
+  alerts: 'Alerts',
+  devices: 'Known devices',
 };
 
 // ─── Color palette ─────────────────────────────────────────────────────────
@@ -58,8 +58,9 @@ const C = {
   dns:      '#f59e0b',
   ipv4:     '#3b82f6',
   ipv6:     '#ec4899',
-  grid:     'rgba(255,255,255,0.04)',
-  axis:     '#374151',
+  grid:     'rgba(255,255,255,0.06)',
+  other:    '#8391a7',
+  axis:     'var(--text-dim)',
   tooltip:  '#131924',
 };
 
@@ -68,10 +69,6 @@ const C = {
 function fmt2(n: number | null | undefined): string {
   if (n == null) return '—';
   return n.toFixed(2);
-}
-function labelTs(ts: number): string {
-  const d = new Date(ts * 1000);
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 function shortTs(ts: number): string {
   const d = new Date(ts * 1000);
@@ -208,22 +205,31 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
   const coverage = coverageLoad.data;
   const report = reportLoad.data;
   const auditRows = audit.data?.items ?? [];
-  const pts = useMemo(() => (charts.data ? withGaps(charts.data) : []), [charts.data]);
+  const pts = useMemo(() => {
+    if (!charts.data) return [];
+    // DNS is counted inside TCP and UDP, so "other" is what TCP, UDP and ICMP leave.
+    return withGaps(charts.data).map(p => ({
+      ...p,
+      other_packets: p.total_packets == null ? null
+        : Math.max(0, p.total_packets - (p.tcp_packets ?? 0) - (p.udp_packets ?? 0) - (p.icmp_packets ?? 0)),
+    }));
+  }, [charts.data]);
+  const span = charts.data ? charts.data.to_ts - charts.data.from_ts : 0;
+  const tick = (ts: number) => axisTime(ts, span);
 
   // Protocol pie data
-  const protoPie = report ? [
+  // DNS is a part of TCP and UDP, not a slice of its own. With no packets there is no mix to show.
+  const protoPie = report && report.total_packets > 0 ? [
     { name: 'TCP',  value: report.tcp_share_pct ?? 0,  fill: C.tcp  },
     { name: 'UDP',  value: report.udp_share_pct ?? 0,  fill: C.udp  },
     { name: 'ICMP', value: report.icmp_share_pct ?? 0, fill: C.icmp },
-    { name: 'DNS',  value: report.dns_share_pct ?? 0,  fill: C.dns  },
     { name: 'Other', value: Math.max(0,
         100 - (report.tcp_share_pct ?? 0)
             - (report.udp_share_pct ?? 0)
-            - (report.icmp_share_pct ?? 0)
-            - (report.dns_share_pct ?? 0)), fill: '#6b7280' },
+            - (report.icmp_share_pct ?? 0)), fill: C.other },
   ].filter(d => d.value > 0) : [];
 
-  const ipPie = report ? [
+  const ipPie = report && report.total_packets > 0 ? [
     { name: 'IPv4', value: report.ipv4_share_pct ?? 0, fill: C.ipv4 },
     { name: 'IPv6', value: report.ipv6_share_pct ?? 0, fill: C.ipv6 },
   ].filter(d => d.value > 0) : [];
@@ -333,7 +339,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
           )}
 
           {/* 1. Network Throughput */}
-          <ChartWrap title="Network Throughput" icon={<Wifi size={13} />} className="span-2">
+          <ChartWrap title="Network throughput" icon={<Wifi size={13} />} className="span-2">
             {pts.length === 0 ? (
               <div className="analytics-empty">No network data in selected range</div>
             ) : (
@@ -350,52 +356,51 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                     </linearGradient>
                   </defs>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
-                  <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}M`} width={38} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={tick} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v} Mbps`} width={64} />
                   <Tooltip content={<CustomTooltipBase rows={[
-                    { label: '↓ DL', key: 'download_mbps', unit: ' Mbps', color: C.dl },
-                    { label: '↑ UL', key: 'upload_mbps', unit: ' Mbps', color: C.ul },
+                    { label: 'Download', key: 'download_mbps', unit: ' Mbps', color: C.dl },
+                    { label: 'Upload', key: 'upload_mbps', unit: ' Mbps', color: C.ul },
                   ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
-                  <Area type="monotone" dataKey="download_mbps" name="Download" stroke={C.dl} fill="url(#dlGrad)" strokeWidth={1.5} dot={false} />
-                  <Area type="monotone" dataKey="upload_mbps" name="Upload" stroke={C.ul} fill="url(#ulGrad)" strokeWidth={1.5} dot={false} />
+                  <Area type="linear" dataKey="download_mbps" name="Download" stroke={C.dl} fill="url(#dlGrad)" strokeWidth={1.5} dot={false} />
+                  <Area type="linear" dataKey="upload_mbps" name="Upload" stroke={C.ul} fill="url(#ulGrad)" strokeWidth={1.5} dot={false} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
           </ChartWrap>
 
           {/* 2. CPU & Memory */}
-          <ChartWrap title="CPU & Memory Usage" icon={<Cpu size={13} />}>
+          <ChartWrap title="CPU and memory" icon={<Cpu size={13} />}>
             {pts.length === 0 ? (
               <div className="analytics-empty">No system data in range</div>
             ) : (
               <ResponsiveContainer width="100%" height={200}>
                 <LineChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={tick} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
                   <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} domain={[0, 100]} tickFormatter={v => `${v}%`} width={36} />
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: 'CPU', key: 'cpu_percent', unit: '%', color: C.cpu },
                     { label: 'RAM', key: 'memory_percent', unit: '%', color: C.mem },
                   ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
-                  <ReferenceLine y={90} stroke={C.loss} strokeDasharray="3 3" />
-                  <Line type="monotone" dataKey="cpu_percent" name="CPU %" stroke={C.cpu} strokeWidth={1.5} dot={false} />
-                  <Line type="monotone" dataKey="memory_percent" name="RAM %" stroke={C.mem} strokeWidth={1.5} dot={false} />
+                  <Line type="linear" dataKey="cpu_percent" name="CPU %" stroke={C.cpu} strokeWidth={1.5} dot={false} />
+                  <Line type="linear" dataKey="memory_percent" name="RAM %" stroke={C.mem} strokeWidth={1.5} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             )}
           </ChartWrap>
 
           {/* 3. Latency */}
-          <ChartWrap title="Latency & Packet Loss" icon={<Activity size={13} />}>
+          <ChartWrap title="Latency and packet loss" icon={<Activity size={13} />}>
             {pts.length === 0 ? (
               <div className="analytics-empty">No latency data in range</div>
             ) : (
               <ResponsiveContainer width="100%" height={200}>
                 <LineChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={tick} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
                   <YAxis yAxisId="ms" tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}ms`} width={42} />
                   <YAxis yAxisId="loss" orientation="right" tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}%`} width={32} />
                   <Tooltip content={<CustomTooltipBase rows={[
@@ -404,16 +409,16 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                     { label: 'Loss',    key: 'packet_loss_percent', unit: '%', color: C.loss },
                   ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
-                  <Line yAxisId="ms" type="monotone" dataKey="latency_avg_ms" name="Avg RTT (ms)" stroke={C.lat} strokeWidth={1.5} dot={false} />
-                  <Line yAxisId="ms" type="monotone" dataKey="latency_max_ms" name="Max RTT (ms)" stroke={C.mem} strokeWidth={1} dot={false} strokeDasharray="3 3" />
-                  <Line yAxisId="loss" type="monotone" dataKey="packet_loss_percent" name="Loss %" stroke={C.loss} strokeWidth={1.5} dot={false} />
+                  <Line yAxisId="ms" type="linear" dataKey="latency_avg_ms" name="Avg RTT (ms)" stroke={C.lat} strokeWidth={1.5} dot={false} />
+                  <Line yAxisId="ms" type="linear" dataKey="latency_max_ms" name="Max RTT (ms)" stroke={C.mem} strokeWidth={1} dot={false} strokeDasharray="3 3" />
+                  <Line yAxisId="loss" type="linear" dataKey="packet_loss_percent" name="Loss %" stroke={C.loss} strokeWidth={1.5} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             )}
           </ChartWrap>
 
           {/* 4. Protocol PPS */}
-          <ChartWrap title="Packets per Second (PPS)" icon={<Network size={13} />}>
+          <ChartWrap title="Packets per second" icon={<Network size={13} />}>
             {pts.length === 0 ? (
               <div className="analytics-empty">No protocol data in range</div>
             ) : (
@@ -426,33 +431,39 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                     </linearGradient>
                   </defs>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={tick} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} />
                   <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} tickFormatter={v => `${v}`} width={36} />
                   <Tooltip content={<CustomTooltipBase rows={[
                     { label: 'PPS', key: 'pps', unit: ' pps', color: C.pps },
                   ]} />} />
-                  <Area type="monotone" dataKey="pps" name="PPS" stroke={C.pps} fill="url(#ppsGrad)" strokeWidth={1.5} dot={false} />
+                  <Area type="linear" dataKey="pps" name="PPS" stroke={C.pps} fill="url(#ppsGrad)" strokeWidth={1.5} dot={false} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
           </ChartWrap>
 
           {/* 5. Protocol mix stacked bar */}
-          <ChartWrap title="Transport Protocol Mix" icon={<Network size={13} />} className="span-2">
+          <ChartWrap title="Transport protocols" icon={<Network size={13} />} className="span-2">
             {pts.filter(p => (p.tcp_packets ?? 0) > 0 || (p.udp_packets ?? 0) > 0).length === 0 ? (
               <div className="analytics-empty">No packet classification data in range</div>
             ) : (
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }} barSize={8}>
                   <CartesianGrid stroke={C.grid} vertical={false} />
-                  <XAxis dataKey="bucket_ts" tickFormatter={labelTs} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={60} />
+                  <XAxis dataKey="bucket_ts" tickFormatter={tick} tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={60} />
                   <YAxis tick={{ fill: C.axis, fontSize: 12 }} tickLine={false} axisLine={false} width={36} />
-                  <Tooltip />
+                  <Tooltip content={<CustomTooltipBase rows={[
+                    { label: 'TCP', key: 'tcp_packets', color: C.tcp },
+                    { label: 'UDP', key: 'udp_packets', color: C.udp },
+                    { label: 'ICMP', key: 'icmp_packets', color: C.icmp },
+                    { label: 'Other', key: 'other_packets', color: C.other },
+                    { label: 'of which DNS', key: 'dns_packets', color: C.dns },
+                  ]} />} />
                   <Legend wrapperStyle={{ fontSize: 12, paddingTop: 4 }} />
                   <Bar dataKey="tcp_packets" name="TCP" stackId="a" fill={C.tcp} />
                   <Bar dataKey="udp_packets" name="UDP" stackId="a" fill={C.udp} />
                   <Bar dataKey="icmp_packets" name="ICMP" stackId="a" fill={C.icmp} />
-                  <Bar dataKey="dns_packets" name="DNS" stackId="a" fill={C.dns} />
+                  <Bar dataKey="other_packets" name="Other" stackId="a" fill={C.other} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -536,7 +547,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                     <StatKPI label="PPS avg" value={`${fmt2(report.pps?.avg)}`} sub={`max ${fmt2(report.pps?.max)} pps`} color={C.pps} />
                     <StatKPI label="TCP share" value={`${fmt2(report.tcp_share_pct)}%`} color={C.tcp} />
                     <StatKPI label="UDP share" value={`${fmt2(report.udp_share_pct)}%`} color={C.udp} />
-                    <StatKPI label="DNS share" value={`${fmt2(report.dns_share_pct)}%`} color={C.dns} />
+                    <StatKPI label="DNS share" value={`${fmt2(report.dns_share_pct)}%`} sub="inside TCP and UDP" color={C.dns} />
                     <StatKPI label="ICMP share" value={`${fmt2(report.icmp_share_pct)}%`} color={C.icmp} />
                   </div>
 
@@ -559,7 +570,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                     )}
                     {ipPie.length > 0 && (
                       <div className="analytics-pie-wrap">
-                        <div className="analytics-pie-title">IP Version</div>
+                        <div className="analytics-pie-title">IP version</div>
                         <ResponsiveContainer width={160} height={140}>
                           <PieChart>
                             <Pie data={ipPie} cx="50%" cy="50%" innerRadius={38} outerRadius={60}
@@ -606,7 +617,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
         <div className="noc-panel">
           <div className="noc-panel-header">
             <div className="noc-panel-title-group">
-              <h3 className="noc-panel-title">SQLite telemetry audit trail</h3>
+              <h2 className="noc-panel-title">Stored samples</h2>
               <span className="noc-panel-subtitle">
                 Table: <span className="mono text-main">
                   {auditTab === 'network' ? 'network_metrics' : 'system_metrics'}
@@ -656,8 +667,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                         ? <span className="noc-tag-live">LIVE</span>
                         : <span className="noc-tag-warning">{row.status}</span>}
                       </td>
-                      <td className="mono color-dl">{row.download_mbps != null ? `${row.download_mbps.toFixed(3)} Mbps` : <span className="text-dim">NULL</span>}</td>
-                      <td className="mono color-ul">{row.upload_mbps != null ? `${row.upload_mbps.toFixed(3)} Mbps` : <span className="text-dim">NULL</span>}</td>
+                      <td className="mono color-dl">{row.download_mbps != null ? `${row.download_mbps.toFixed(3)} Mbps` : <span className="text-dim">—</span>}</td>
+                      <td className="mono color-ul">{row.upload_mbps != null ? `${row.upload_mbps.toFixed(3)} Mbps` : <span className="text-dim">—</span>}</td>
                       <td className="mono text-dim">{row.elapsed_seconds ? `${row.elapsed_seconds}s` : '—'}</td>
                       <td className="mono text-muted">{formatBytes(row.bytes_recv)}</td>
                       <td className="mono text-muted">{formatBytes(row.bytes_sent)}</td>
@@ -683,8 +694,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({ onOpenAuth }) => {
                       <td className="mono color-cyan" style={{ fontSize: 12 }}>{row.sample_id.substring(0, 8)}…</td>
                       <td className="mono text-muted" style={{ fontSize: 12 }}>{row.timestamp_utc}</td>
                       <td><span className={row.collector_status === 'OK' ? 'noc-tag-live' : 'noc-tag-warning'}>{row.collector_status}</span></td>
-                      <td className="mono text-main">{row.cpu_percent != null ? `${row.cpu_percent}%` : <span className="text-dim">NULL</span>}</td>
-                      <td className="mono color-cyan">{row.memory_percent != null ? `${row.memory_percent}%` : <span className="text-dim">NULL</span>}</td>
+                      <td className="mono text-main">{row.cpu_percent != null ? `${row.cpu_percent}%` : <span className="text-dim">—</span>}</td>
+                      <td className="mono color-cyan">{row.memory_percent != null ? `${row.memory_percent}%` : <span className="text-dim">—</span>}</td>
                       <td className="mono text-muted">{row.memory_used_bytes ? formatBytes(row.memory_used_bytes) : '—'}</td>
                       <td className="mono text-main">{row.disk_percent != null ? `${row.disk_percent}%` : '—'}</td>
                       <td className="mono text-dim">{row.uptime_seconds ? `${Math.floor(row.uptime_seconds)}s` : '—'}</td>

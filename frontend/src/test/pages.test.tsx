@@ -130,7 +130,7 @@ describe('AlertsPage', () => {
     };
     mockApi(routes);
     render(<AlertsPage alertsSummary={null} onOpenAuth={noop} />);
-    await screen.findByText('No alerts');
+    await screen.findByText('No active alerts');
     routes['/api/alerts'] = () => new Promise<Response>(() => {});
     fireEvent.click(screen.getByRole('button', { name: 'Resolved' }));
     expect(screen.queryByText(/No alerts/)).toBeNull();

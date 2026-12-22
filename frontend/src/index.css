@@ -18,7 +18,8 @@
   /* Typography */
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
-  --text-dim: #64748b;
+  /* At least 4.5:1 on every surface up to --bg-elevated (WCAG AA). */
+  --text-dim: #8391a7;
   --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono Variable', Consolas, monospace;
 

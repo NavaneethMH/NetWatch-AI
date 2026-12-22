@@ -3,6 +3,7 @@ import { useApiData } from '../hooks/useApiData';
 import { Activity, AlertCircle, AlertTriangle, Layers, PieChart, RefreshCw, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { LoadFailure } from '../components/ui/LoadFailure';
+import { formatRate } from '../utils/formatters';
 import type { 
   ProtocolSummary, 
   ProtocolWindowMetric, 
@@ -130,13 +131,13 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
         <div className="conn-kpi-card">
           <span className="conn-kpi-label">Throughput</span>
           <span className="conn-kpi-val mono">
-            {isLive ? `${Math.round(((currentMetric?.bytes_per_second ?? 0) * 8) / 1000)} kbps` : '—'}
+            {isLive ? formatRate(((currentMetric?.bytes_per_second ?? 0) * 8) / 1_000_000) : '—'}
           </span>
         </div>
         <div className="conn-kpi-card">
           <span className="conn-kpi-label">Average packet size</span>
           <span className="conn-kpi-val mono">
-            {isLive ? `${currentMetric?.avg_packet_size ?? 0} B` : '—'}
+            {isLive ? `${Math.round(currentMetric?.avg_packet_size ?? 0)} B` : '—'}
           </span>
         </div>
         <div className="conn-kpi-card">
@@ -148,7 +149,10 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
       </div>
 
       {/* 4. Distribution Grid */}
-      <div className="protocols-grid">
+      {!isLive && (
+        <p className="noc-notice">These counts are from the last capture window, not live.</p>
+      )}
+      <div className={`protocols-grid${isLive ? '' : ' is-stale'}`}>
         {/* Card 1: Transport Protocols (Mutually exclusive 100%) */}
         <div className="protocol-card">
           <div className="protocol-card-title">
@@ -180,14 +184,14 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
             </div>
             <div className="protocol-legend-item">
               <div className="protocol-legend-left">
-                <span className="legend-color-dot" style={{ background: '#a855f7' }} />
+                <span className="legend-color-dot" style={{ background: 'var(--accent-purple)' }} />
                 <span>ICMP</span>
               </div>
               <span className="mono">{currentMetric?.icmp_packets ?? 0} ({icmpPct.toFixed(1)}%)</span>
             </div>
             <div className="protocol-legend-item">
               <div className="protocol-legend-left">
-                <span className="legend-color-dot" style={{ background: '#64748b' }} />
+                <span className="legend-color-dot" style={{ background: 'var(--text-dim)' }} />
                 <span>Other transport</span>
               </div>
               <span className="mono">{currentMetric?.other_transport_packets ?? 0} ({otherPct.toFixed(1)}%)</span>
@@ -230,7 +234,7 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
             </div>
             <div className="protocol-legend-item">
               <div className="protocol-legend-left">
-                <span className="legend-color-dot" style={{ background: '#64748b' }} />
+                <span className="legend-color-dot" style={{ background: 'var(--text-dim)' }} />
                 <span>Non-IP</span>
               </div>
               <span className="mono">{otherNetCount}</span>
@@ -275,7 +279,7 @@ export const ProtocolsPage: React.FC<ProtocolsPageProps> = ({ protocolSummary, o
                 <td className="mono">{w.packets_per_second}</td>
                 <td className="mono" style={{ color: 'var(--accent-cyan)' }}>{w.tcp_packets}</td>
                 <td className="mono" style={{ color: 'var(--status-warning)' }}>{w.udp_packets}</td>
-                <td className="mono" style={{ color: '#a855f7' }}>{w.icmp_packets}</td>
+                <td className="mono" style={{ color: 'var(--accent-purple)' }}>{w.icmp_packets}</td>
                 <td className="mono" style={{ color: '#38bdf8' }}>{w.dns_packets}</td>
                 <td className="mono text-muted">{w.ipv4_packets}</td>
                 <td className="mono text-muted">{w.ipv6_packets}</td>

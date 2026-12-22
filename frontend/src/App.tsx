@@ -154,6 +154,7 @@ export const App: React.FC = () => {
 
       <Header
         connState={connState}
+        signedOut={connIssue === 'auth'}
         storageOk={storageOk}
         activeInterface={activeInterfaceName}
         lastSyncFormatted={lastSyncFormatted}
@@ -203,6 +204,13 @@ export const App: React.FC = () => {
               network={networkData}
               latency={latencyData}
               health={healthScore}
+              alerts={alertsSummary}
+              devices={deviceSummary}
+              connections={connectionSummary}
+              protocols={protocolSummary}
+              connState={connState}
+              storageOk={storageOk}
+              activeInterface={activeInterfaceName}
               liveChartPoints={liveChartPoints}
               metricHistory={metricHistory}
               isOffline={isOffline}
@@ -224,6 +232,7 @@ export const App: React.FC = () => {
             <InterfacesPage
               system={systemData}
               network={networkData}
+              isOffline={isOffline}
             />
           )}
 
