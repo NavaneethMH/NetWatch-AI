@@ -125,11 +125,11 @@ Detection thresholds, alert rules, API response shapes, the WebSocket, the front
 
 ## Live database move (procedure only, not run)
 
-**Rehearsed on 23 December 2026** in Windows PowerShell 5.1.26100 on a scratch copy of the app with a synthetic database (50 devices, 20 alerts, un-checkpointed write-ahead log): all 24 checks passed, including both rollbacks. The real move has not been run.
+**Rehearsed on 23 December 2026** in Windows PowerShell 5.1.26100 on a scratch copy of the app with a synthetic database (50 devices, 20 alerts, un-checkpointed write-ahead log): all 24 checks passed, including both rollbacks. It was rehearsed again on the merged `main` the same day with 33 checks, which also cover integrity and checksums after each rollback. That second rehearsal found that the "after the new database has collected data" rollback failed as first written: its backup and restore commands were refused because step 8 had cleared `NETWATCH_ENV`. They now name the database with `--database`, and the corrected commands were tested on scratch data. The real move has not been run.
 
 Run these in PowerShell from the project folder. The new location is `C:\ProgramData\NetWatch`, as recommended in `DEPLOYMENT.md`. The old file is never changed, moved or deleted. It stays as the rollback copy.
 
-**Do this after Priority 1 is merged.** Until then, the `backend/.env` line in step 8 would make the development launchers use the new live database too.
+Priority 1 is merged, so the development launchers ignore the `backend/.env` line that step 8 adds.
 
 ### 0. Settings for this session
 
@@ -268,6 +268,26 @@ Add-Content -Path backend\.env -Value "NETWATCH_DATABASE_URL=$NewUrl" -Encoding 
 
 If it prints `1` or more, edit that line by hand to the new URL.
 
+**Only if the scheduled task will start NetWatch.** `run_production.bat` sets production mode itself, but the task runs `python -m backend.run` directly and refuses to start unless `backend/.env` says `NETWATCH_ENV=production`. Check without printing any value:
+
+```powershell
+(Select-String -Path backend\.env -Pattern '^\s*NETWATCH_ENV\s*=\s*production\s*$').Count; (Select-String -Path backend\.env -Pattern '^\s*NETWATCH_ENV\s*=').Count
+```
+
+If the first number is `1`, nothing more is needed. If the first is `0` and the second is `1`, change that line (this replaces the existing value, so note it first if you may want it back):
+
+```powershell
+(Get-Content backend\.env) -replace '^\s*NETWATCH_ENV\s*=.*$', 'NETWATCH_ENV=production' | Set-Content backend\.env -Encoding utf8
+```
+
+If both are `0`:
+
+```powershell
+Add-Content -Path backend\.env -Value "NETWATCH_ENV=production" -Encoding utf8
+```
+
+`run_backend.bat` and `start_servers.bat` still start in development, because the launcher's own setting wins over `backend/.env`. A plain `python -m backend.run`, and the backup tool in a plain shell, now act on the production database. That is what the task needs.
+
 Then clear this session's overrides:
 
 ```powershell
@@ -280,13 +300,32 @@ Remove-Item Env:NETWATCH_DATABASE_URL, Env:NETWATCH_ENV
 .\run_production.bat
 ```
 
+Read two lines in its window:
+
+- `Database (production): C:\ProgramData\NetWatch\netwatch.db`. Any other path means stop and roll back.
+- `Uvicorn running on http://…:PORT`. That port is the one to check. It is 8000 unless `NETWATCH_PORT` is set.
+
+The log must no longer show the OneDrive warning.
+
+Port 8000 on this PC also belongs to another project's server, so first confirm that this NetWatch owns the port. Set `$Port` to the port from the log:
+
+```powershell
+$Port = 8000
+```
+
+```powershell
+Get-NetTCPConnection -LocalPort $Port -State Listen | ForEach-Object { (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)").CommandLine }
+```
+
+It must show `-m backend.run`. If it shows `uvicorn backend.app.main:app` or anything else, the readiness check below would ask the wrong server. Stop and free the port, or set `NETWATCH_PORT` in `backend/.env` to a free port.
+
 In another window (use `https://` and `--cacert` if TLS is on):
 
 ```powershell
-curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8000/api/health/ready
+curl.exe -s -o NUL -w "%{http_code}" "http://127.0.0.1:$Port/api/health/ready"
 ```
 
-Expect `200` within about 10 seconds. The startup log must no longer show the OneDrive warning, and must name the new database once the Priority 1 log line exists.
+Expect `200` within about 10 seconds.
 
 ```powershell
 (Get-FileHash $Old -Algorithm SHA256).Hash -eq $OldHash
@@ -313,18 +352,31 @@ That must still print `True`, which proves nothing writes to the old file.
 The old file was never changed, so this is complete.
 
 **After the new database has collected data you want to keep:**
+
+Both commands name their database with `--database`, so they work in any shell, whatever `backend/.env` and the session say. Each prints `Database: <path> (named with --database)` before it acts. If this is a new PowerShell window, run step 0 and the `$Dump` line from step 4 again first.
+
 1. Stop NetWatch.
 2. Back up the new file:
    ```powershell
-   $env:NETWATCH_DATABASE_URL = $NewUrl; venv\Scripts\python -m backend.tools.database backup --to $Work
+   venv\Scripts\python -m backend.tools.database backup --to $Work --database $New
    ```
-3. Restore that backup into the old location:
    ```powershell
-   $env:NETWATCH_DATABASE_URL = $OldUrl; venv\Scripts\python -m backend.tools.database restore <that backup>
+   $Back = (Get-ChildItem $Work -Filter "netwatch-*.db" | Sort-Object Name | Select-Object -Last 1).FullName; $Back
+   ```
+3. Restore that backup into the old location. This refuses while anything still holds the old file's lock.
+   ```powershell
+   venv\Scripts\python -m backend.tools.database restore $Back --database $Old
    ```
    The tool keeps the replaced file as `netwatch-before-restore-….db`.
-4. Revert `backend/.env` with the command above, and clear the session: `Remove-Item Env:NETWATCH_DATABASE_URL, Env:NETWATCH_ENV`.
-5. Start NetWatch.
+4. Check the result. The row counts and the dump hash must match:
+   ```powershell
+   venv\Scripts\python -m backend.tools.database verify $Old; venv\Scripts\python -m backend.tools.database verify $Back
+   ```
+   ```powershell
+   venv\Scripts\python -c $Dump $Old; venv\Scripts\python -c $Dump $Back
+   ```
+5. Revert `backend/.env` with the command above. If you set `NETWATCH_ENV=production` in step 8 for the scheduled task, leave it: production then runs on the old file.
+6. Start NetWatch, and check its log names the old file.
 
 ## Order of work, once approved
 
