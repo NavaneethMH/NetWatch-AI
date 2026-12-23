@@ -6,7 +6,8 @@ Three endpoints:
   exposes only coarse status so an anonymous caller cannot fingerprint the
   deployment, database health, or operator configuration.
 * ``GET /api/health/ready`` — as public as the probe above. Answers 200 only while
-  samples are being stored, else 503. Use it after a deployment or restore.
+  samples are being stored and the CPU and network readings in them are current,
+  else 503. Use it after a deployment or restore.
 * ``GET /api/health/detailed`` — authenticated diagnostics with database
   latency, background workers, environment, and scan cooldown. Protected by the
   global auth middleware plus an explicit dependency.
@@ -40,6 +41,9 @@ _START_TIME = time.time()
 
 # Started and stopped with the application, see main.py.
 supervisor = WorkerSupervisor({
+    # The two samplers every stored sample is built from.
+    "system": system_collector,
+    "network": network_collector,
     "storage": storage_worker,
     "latency": latency_collector,
     "devices": device_discovery,
@@ -77,9 +81,8 @@ def _thread_state(thread, expected: bool) -> str:
 def _worker_states() -> dict[str, str]:
     """State of every background collector thread."""
     states = {
-        # These two start with the process and are never stopped.
-        "system": _thread_state(system_collector._sampler_thread, True),
-        "network": _thread_state(network_collector._sampler_thread, True),
+        "system": _thread_state(system_collector._thread, system_collector._is_running),
+        "network": _thread_state(network_collector._thread, network_collector._is_running),
         "latency": _thread_state(latency_collector._thread, latency_collector._is_running),
         "devices": _thread_state(device_discovery._thread, device_discovery._is_running),
         "connections": _thread_state(
@@ -89,7 +92,8 @@ def _worker_states() -> dict[str, str]:
     }
     # A live thread can still be stuck or failing, so also ask for recent results.
     stale = {
-        "network": network_collector.collect().status == "STALE",
+        "system": system_collector.is_stale(),
+        "network": network_collector.is_stale(),
         "latency": latency_collector.collect().is_stale,
         "connections": connection_service.get_summary().status == "STALE",
         "packets": protocol_service.get_current().status == "STALE",
@@ -98,6 +102,21 @@ def _worker_states() -> dict[str, str]:
         name: "stale" if state == "running" and stale.get(name) else state
         for name, state in states.items()
     }
+
+
+def _required_samplers_are_current() -> bool:
+    """Whether the CPU and network readings that every sample carries are being taken.
+
+    Storage keeps saving samples when a sampler stops, with the reading missing, so
+    "samples are stored" alone would call such a server ready.
+    """
+    return all(
+        collector._is_running
+        and collector._thread is not None
+        and collector._thread.is_alive()
+        and not collector.is_stale()
+        for collector in (system_collector, network_collector)
+    )
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -117,8 +136,11 @@ def get_readiness(response: Response):
 
     LIVE means a sample was committed to the database within the last seconds, so
     this needs no query of its own and an anonymous caller cannot load the database.
+    The CPU and network readings must be current too. Ping, devices, connections and
+    packets do not count: an unreachable target or missing capture driver is a
+    monitoring result, and shows in /api/health/detailed.
     """
-    ready = storage_worker.telemetry_status() == "LIVE"
+    ready = storage_worker.telemetry_status() == "LIVE" and _required_samplers_are_current()
     if not ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return {"status": "ready" if ready else "not_ready"}

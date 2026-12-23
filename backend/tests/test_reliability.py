@@ -305,6 +305,7 @@ def test_supervisor_undoes_a_restart_that_outlasts_shutdown():
 
 def test_every_background_worker_is_supervised():
     assert set(health.supervisor._workers.values()) == {
+        health.system_collector, health.network_collector,
         main.storage_worker, main.latency_collector, main.device_discovery,
         main.connection_collector, main.packet_collector,
     }
@@ -590,7 +591,7 @@ def test_last_device_scan_time_is_the_real_one(monkeypatch):
 
 def test_health_reports_unreadable_network_counters(monkeypatch):
     monkeypatch.setattr(health.network_collector, "_last_read_mono", time.monotonic() - 600)
-    monkeypatch.setattr(health.network_collector, "_sampler_thread", SimpleNamespace(is_alive=lambda: True))
+    monkeypatch.setattr(health.network_collector, "_thread", SimpleNamespace(is_alive=lambda: True))
     body = client.get("/api/health/detailed", headers=AUTH).json()
     assert body["details"]["workers"]["network"] == "stale"
 

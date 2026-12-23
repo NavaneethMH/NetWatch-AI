@@ -223,3 +223,47 @@ def test_mistakes_are_explained(live, capsys, monkeypatch):
     for text in ("No such file", "is the current database", "at least 1", "SQLite files only"):
         assert text in errors
     assert "Traceback" not in errors
+
+
+# ─── An explicitly named database ──────────────────────────────────────────────
+
+def _second_database(tmp_path, message):
+    path = tmp_path / "other" / "netwatch.db"
+    path.parent.mkdir()
+    engine = create_engine(f"sqlite:///{path.as_posix()}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    _write(path, message)
+    return path
+
+
+def test_a_named_database_is_backed_up_instead_of_the_configured_one(live, tmp_path, capsys):
+    other = _second_database(tmp_path, "other")
+    assert tool.main(["--database", str(other), "backup", "--to", str(tmp_path / "saved")]) == 0
+    printed = capsys.readouterr().out
+    assert f"Database: {other} (named with --database)" in printed
+    saved = next((tmp_path / "saved").glob("netwatch-*.db"))
+    assert _read(saved) == ["other"]
+
+
+def test_a_named_database_is_the_only_one_a_restore_replaces(live, tmp_path):
+    other = _second_database(tmp_path, "other")
+    saved = tool.backup()  # holds "first", from the configured database
+    tool.restore(saved, database=other)
+    assert _read(other) == ["first"], "the named database was replaced"
+    assert _read(live) == ["first"], "the configured database was not touched"
+
+
+def test_a_restore_of_a_named_database_respects_the_lock_on_that_database(live, tmp_path, capsys):
+    other = _second_database(tmp_path, "other")
+    saved = tool.backup()
+    with InstanceLock(f"{other}.lock"):
+        assert tool.main(["--database", str(other), "restore", str(saved)]) == 1
+    assert "Stop it first" in capsys.readouterr().err
+    assert _read(other) == ["other"]
+
+
+def test_the_tool_prints_the_database_before_a_backup(live, tmp_path, capsys):
+    assert tool.main(["backup", "--to", str(tmp_path / "saved")]) == 0
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line.startswith("Database: ") and first_line.endswith(f"({settings.DATABASE_ROLE} database)")

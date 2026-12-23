@@ -6,6 +6,7 @@ import os
 import threading
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+from backend.collectors.sampler import BackgroundSampler
 from backend.schemas.system import (
     SystemTelemetryResponse,
     CpuMetrics,
@@ -23,7 +24,7 @@ def get_utc_iso() -> str:
 _CPU_STALE_SECONDS = 10.0
 
 
-class SystemCollector:
+class SystemCollector(BackgroundSampler):
     """Collects genuine host hardware, memory, drive, and network metrics via psutil.
     Maintains CPU sampling state to avoid uninitialized or blocking calls.
     """
@@ -40,22 +41,25 @@ class SystemCollector:
         # Prime psutil CPU state immediately on instantiation
         psutil.cpu_percent(interval=None)
         
-        # Launch a lightweight daemon background sampler that updates CPU every 1 second
-        # so requests get instantaneous, primed CPU values with zero blocking sleep
-        self._sampler_thread = threading.Thread(target=self._background_cpu_sampler, daemon=True)
-        self._sampler_thread.start()
+        # A background sampler updates CPU every second, so requests get a primed value
+        # without waiting. It is supervised: restarted if it dies, replaced if it hangs.
+        self._init_sampler("CPU sampler", retry_seconds=1.0, stall_after_seconds=_CPU_STALE_SECONDS)
+        self.start()
 
-    def _background_cpu_sampler(self):
-        """Samples CPU utilization once per second in background."""
-        while True:
-            try:
-                val = psutil.cpu_percent(interval=1.0)
-                with self._lock:
-                    self._last_cpu_percent = round(val, 1)
-                    self._cpu_primed = True
-                    self._last_sample_mono = time.monotonic()
-            except Exception:
-                time.sleep(1.0)
+    def _sample_step(self, generation: int) -> None:
+        """One CPU reading, taken over one second."""
+        val = psutil.cpu_percent(interval=1.0)
+        with self._lock:
+            if not self._is_current(generation):
+                return  # replaced while this reading was taken: the new thread owns the value
+            self._last_cpu_percent = round(val, 1)
+            self._cpu_primed = True
+            self._last_sample_mono = time.monotonic()
+
+    def is_stale(self) -> bool:
+        """True when the last CPU reading is too old to show as current."""
+        with self._lock:
+            return time.monotonic() - self._last_sample_mono > _CPU_STALE_SECONDS
 
     def collect(self) -> SystemTelemetryResponse:
         unavailable_fields: List[str] = []

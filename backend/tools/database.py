@@ -1,11 +1,15 @@
 """Back up, check and restore the NetWatch database.
 
-    python -m backend.tools.database backup [--to FOLDER] [--keep N]
+    python -m backend.tools.database [--database FILE] backup [--to FOLDER] [--keep N]
     python -m backend.tools.database verify FILE
-    python -m backend.tools.database restore FILE
+    python -m backend.tools.database [--database FILE] restore FILE
 
 ``backup`` is safe while NetWatch runs. ``restore`` needs NetWatch stopped, and
 first saves the current database next to it, so a restore can itself be undone.
+
+Without ``--database`` the tool acts on the database NetWatch itself would use:
+the production one when NETWATCH_ENV=production, the development one in a
+development shell. It prints that database before it acts.
 """
 from __future__ import annotations
 
@@ -20,11 +24,40 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy.engine import make_url
 
-from backend.core.config import settings
-from backend.core.instance_lock import AlreadyRunningError, InstanceLock
-from backend.database.migrations import SCHEMA_VERSION
+def _name_database_from_arguments(argv: list[str]) -> None:
+    """Make ``--database FILE`` the only database the backend may resolve.
+
+    Runs before any backend import, because those choose the database once.
+    """
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--database", type=Path)
+    named, rest = pre.parse_known_args(argv)
+    database = named.database
+    if database is None and len(rest) >= 2 and rest[0] == "verify":
+        # verify only reads the file it is given, so that file is the one to name.
+        database = Path(rest[1])
+    if database is not None:
+        os.environ["NETWATCH_DATABASE_URL"] = f"sqlite:///{database.resolve().as_posix()}"
+        os.environ["NETWATCH_REQUIRE_DATABASE_URL"] = "1"
+
+
+if __name__ == "__main__":
+    _name_database_from_arguments(sys.argv[1:])
+
+from sqlalchemy.engine import make_url  # noqa: E402
+
+try:
+    from backend.core.config import settings  # noqa: E402
+except RuntimeError as exc:
+    if __name__ != "__main__":
+        raise
+    sys.exit(
+        f"Error: {exc}\nName the database with --database FILE, or set NETWATCH_ENV=production "
+        "to use the production database."
+    )
+from backend.core.instance_lock import AlreadyRunningError, InstanceLock  # noqa: E402
+from backend.database.migrations import SCHEMA_VERSION  # noqa: E402
 
 # Only files with this exact name are ever pruned.
 _BACKUP_NAME = re.compile(r"netwatch-\d{8}-\d{6}\.db")
@@ -37,7 +70,10 @@ class BackupError(RuntimeError):
     """Something the operator has to act on."""
 
 
-def database_file() -> Path:
+def database_file(database: Optional[Path] = None) -> Path:
+    """The file to act on: ``database`` when given, else the one NetWatch would use."""
+    if database is not None:
+        return Path(database)
     url = make_url(settings.DATABASE_URL)
     if url.get_backend_name() != "sqlite" or not url.database or url.database == ":memory:":
         raise BackupError("This tool handles SQLite files only. Use your database's own backup tool.")
@@ -90,9 +126,11 @@ def verify(path: Path) -> dict[str, int]:
         raise BackupError(f"{path} cannot be read: {exc}") from exc
 
 
-def backup(folder: Optional[Path] = None, keep: Optional[int] = None) -> Path:
+def backup(
+    folder: Optional[Path] = None, keep: Optional[int] = None, database: Optional[Path] = None
+) -> Path:
     """Write a checked backup, then remove the oldest ones beyond ``keep``."""
-    source = database_file()
+    source = database_file(database)
     if not source.is_file():
         raise BackupError(f"There is no database at {source} yet.")
     if keep is not None and keep < 1:
@@ -115,14 +153,15 @@ def backup(folder: Optional[Path] = None, keep: Optional[int] = None) -> Path:
     return target
 
 
-def restore(path: Path) -> Optional[Path]:
+def restore(path: Path, database: Optional[Path] = None) -> Optional[Path]:
     """Replace the database with ``path``. Returns where the previous one was saved."""
-    target = database_file()
+    target = database_file(database)
     if path.resolve() == target.resolve():
         raise BackupError("That file is the current database.")
     verify(path)
     try:
-        with InstanceLock():
+        # The lock of the database being replaced, which a running NetWatch holds.
+        with InstanceLock(f"{target}.lock"):
             return _replace(target, path)
     except AlreadyRunningError as exc:
         raise BackupError(f"{exc} Restoring under a running NetWatch would corrupt the database.") from exc
@@ -174,23 +213,34 @@ def _replace(target: Path, path: Path) -> Optional[Path]:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m backend.tools.database", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    database_help = "the database file to back up or replace (default: the one NetWatch would use)"
+    parser.add_argument("--database", type=Path, default=None, help=database_help)
+    # Also accepted after the command name, without overriding a value given before it.
+    named = argparse.ArgumentParser(add_help=False)
+    named.add_argument("--database", type=Path, default=argparse.SUPPRESS, help=database_help)
     commands = parser.add_subparsers(dest="command", required=True)
-    cmd = commands.add_parser("backup", help="save a copy; safe while NetWatch runs")
+    cmd = commands.add_parser("backup", parents=[named], help="save a copy; safe while NetWatch runs")
     cmd.add_argument("--to", type=Path, help="folder for backups (default: 'backups' beside the database)")
     cmd.add_argument("--keep", type=int, help="keep only this many of the newest backups")
     commands.add_parser("verify", help="check a backup").add_argument("file", type=Path)
-    commands.add_parser("restore", help="replace the database; stop NetWatch first").add_argument("file", type=Path)
+    commands.add_parser(
+        "restore", parents=[named], help="replace the database; stop NetWatch first"
+    ).add_argument("file", type=Path)
     args = parser.parse_args(argv)
 
     try:
+        if args.command in ("backup", "restore"):
+            # Say which database is about to be read or replaced, before doing it.
+            how = "named with --database" if args.database else f"{settings.DATABASE_ROLE} database"
+            print(f"Database: {database_file(args.database)} ({how})")
         if args.command == "backup":
-            target = backup(args.to, args.keep)
+            target = backup(args.to, args.keep, args.database)
             print(f"Backup saved and checked: {target} ({target.stat().st_size / 1e6:.1f} MB)")
         elif args.command == "verify":
             rows = verify(args.file)
             print(f"{args.file} is intact. Rows: " + ", ".join(f"{t} {n}" for t, n in rows.items()))
         else:
-            saved = restore(args.file)
+            saved = restore(args.file, args.database)
             print(f"Restored {args.file}.")
             if saved and not saved.exists():
                 print(f"There was no database, only a leftover log. It was moved to {saved}-wal.")

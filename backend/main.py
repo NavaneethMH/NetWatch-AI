@@ -8,7 +8,7 @@ import logging
 import os
 import sys
 
-from backend.core.config import settings
+from backend.core.config import describe_database, settings
 from backend.core.dashboard import DASHBOARD_POLICY, dashboard_files, is_dashboard_path
 from backend.core.instance_lock import InstanceLock
 from backend.core.security import (
@@ -161,6 +161,9 @@ async def lifespan(app: FastAPI):
             "Set NETWATCH_API_KEY to enable access."
         )
 
+    logger.info(
+        "Database (%s): %s", settings.DATABASE_ROLE, describe_database(settings.DATABASE_URL)
+    )
     warn_about_weak_configuration()
 
     # Two processes on one database would interleave their samples, so a second one

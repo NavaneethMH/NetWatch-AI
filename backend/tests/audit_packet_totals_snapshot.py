@@ -5,6 +5,9 @@ within an isolated, consistent SQLite read transaction.
 
 import sqlite3
 import time
+# Reads a real database, so it must be named in NETWATCH_DATABASE_URL (use a copy).
+from backend.tests.isolated_db import require_named_database
+require_named_database()
 from backend.services.analytics_service import _raw_conn, _resolve_window, get_report
 
 conn = _raw_conn()

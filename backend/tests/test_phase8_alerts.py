@@ -14,6 +14,9 @@ Tests:
 """
 import time
 import uuid
+# When run directly: made-up data only, never a real database. No effect under pytest.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.core.config import settings
 from backend.database.session import SessionLocal, Base, engine
 from backend.database.models import AlertModel

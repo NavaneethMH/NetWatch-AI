@@ -1,6 +1,9 @@
 import sys, os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 from fastapi.testclient import TestClient
+# Made-up data only: never the production or development database.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.main import app
 
 client = TestClient(app, raise_server_exceptions=True)

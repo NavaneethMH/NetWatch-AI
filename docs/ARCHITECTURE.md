@@ -11,7 +11,8 @@ FastAPI, one process, one worker
   |    system 1 s, network 1 s, ping 5 s, connections 5 s, devices 60 s, packets 2 s windows
   |- Storage worker (thread), every 2 s:
   |    sample -> SQLite -> threat rules -> alerts -> health score -> live stream
-  |- Supervisor (thread), every 10 s: restarts workers whose thread has died
+  |- Supervisor (thread), every 10 s: restarts workers whose thread has died,
+  |    and replaces a hung CPU or network sampler (bounded)
   `- Sign-in state in memory, or in Redis
 SQLite (WAL mode), beside it a lock file
 ```
@@ -47,6 +48,7 @@ The rule is that old or missing data must look old or missing.
 | A collector cannot read the system | It reports `STALE` or an unknown value, never zero or the previous value as current. Unreadable network counters also raise an alert and lower the health score | "No reading", or a notice on that page |
 | The network adapter changes | Packet capture checks every 30 s and reopens on the new one | A short gap |
 | A worker thread dies | The supervisor restarts it and counts it in `/api/health/detailed` | A short gap |
+| The CPU or network sampler hangs | After 10 s without a pass the supervisor starts a replacement, at most once a minute and never while an earlier replaced thread still runs. `/api/health/ready` answers 503 while their readings are old | "No reading", then recovery |
 | Sampling stops but the server answers | Samples carry their age | Delayed after 4.5 s, stopped after 9 s |
 | The live connection goes silent | The browser replaces it after 20 s | The same, then recovery |
 | The server cannot be reached | Retries after 1, 2, 4, 8, then every 10 s | A countdown |

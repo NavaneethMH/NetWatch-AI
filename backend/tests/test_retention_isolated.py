@@ -1,6 +1,13 @@
 import sys
-sys.path.insert(0, r'c:\Users\navan\OneDrive\Desktop\NetWatch AI')
+from pathlib import Path
 
+# Runnable directly too: put the project root on the path, then isolate the database.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend.tests.isolated_db import use_temporary_database  # noqa: E402
+
+use_temporary_database()
+
+import tempfile  # noqa: E402
 import unittest
 import os
 import time
@@ -23,9 +30,9 @@ from backend.core.config import settings
 class TestRetentionIsolated(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.test_db_file = "test_retention_temp.db"
-        if os.path.exists(cls.test_db_file):
-            os.remove(cls.test_db_file)
+        # A throwaway folder, never the working folder or a real database.
+        cls._folder = tempfile.TemporaryDirectory(prefix="netwatch-retention-")
+        cls.test_db_file = Path(cls._folder.name, "retention.db").as_posix()
         cls.engine = create_engine(f"sqlite:///{cls.test_db_file}", echo=False)
         Base.metadata.create_all(bind=cls.engine)
         cls.Session = sessionmaker(bind=cls.engine)
@@ -33,8 +40,7 @@ class TestRetentionIsolated(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.engine.dispose()
-        if os.path.exists(cls.test_db_file):
-            os.remove(cls.test_db_file)
+        cls._folder.cleanup()
 
     def test_isolated_retention_pruning(self):
         db = self.Session()

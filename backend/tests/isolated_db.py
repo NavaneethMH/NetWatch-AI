@@ -32,3 +32,14 @@ def use_temporary_database() -> None:
         directory.cleanup()
 
     atexit.register(cleanup)
+
+
+def require_named_database() -> None:
+    """For scripts that study a real database: refuse to run unless one is named.
+
+    Set NETWATCH_DATABASE_URL to the file to read, ideally a copy. Without it the
+    script stops instead of opening the production or development database.
+    """
+    if "backend.core.config" in sys.modules and "pytest" not in sys.modules:
+        raise RuntimeError("Call require_named_database() before importing backend modules.")
+    os.environ["NETWATCH_REQUIRE_DATABASE_URL"] = "1"

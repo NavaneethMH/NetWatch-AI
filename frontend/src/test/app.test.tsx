@@ -1,7 +1,15 @@
 import { act, render, screen } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import App from '../App';
 import { FakeSocket, json, mockApi, sample } from './helpers';
+
+// The Overview page loads its chart, and with it Recharts' ~5,700 files, on demand.
+// Inside the test that load would count against its 5 s limit, and the first read of
+// those files on a cold machine can take over 10 s. Load it here, with its own limit,
+// so the test times only what it checks: how stale readings are shown.
+beforeAll(async () => {
+  await import('../components/charts/ThroughputChart');
+}, 60_000);
 
 it('keeps old readings marked as old for as long as the backend does not answer', async () => {
   vi.useFakeTimers();

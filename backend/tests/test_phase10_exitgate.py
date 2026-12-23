@@ -58,6 +58,9 @@ check("No duplicate IDs in snapshot", len(keys) == len(set(keys)))
 
 # ── 2. Add/Remove Lifecycle & Bounded Memory ──────────────────────────────────
 print("\n== 2. Add/Remove Lifecycle & Bounded Memory ==")
+# Made-up data only: never the production or development database.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.services.connection_service import ConnectionService
 from backend.collectors.connections import RawConnectionEntry
 

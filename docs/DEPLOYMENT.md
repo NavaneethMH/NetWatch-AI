@@ -50,6 +50,17 @@ Put settings in `backend/.env`. [.env.example](../.env.example) lists all of the
 | `NETWATCH_CORS_ORIGINS` | Every address you open the dashboard at, e.g. `https://192.168.1.20:8000,https://localhost:8000`. Without it, sign-in works but live data is refused |
 | `NETWATCH_TOTP_SECRET` | Optional second factor |
 
+### Which database each way of starting uses
+
+| Started with | Kind | Database |
+| --- | --- | --- |
+| `run_production.bat`, or the scheduled task with `NETWATCH_ENV=production` | Production | `NETWATCH_DATABASE_URL`, else `backend/database/netwatch.db` |
+| `start_servers.bat` or `run_backend.bat` | Development | `NETWATCH_DEV_DATABASE_URL`, else `%LOCALAPPDATA%\NetWatch\dev\netwatch-dev.db`. Never the production database: it refuses to start on that file |
+| `python -m backend.run` with neither setting | Development | Refuses to start until `NETWATCH_DEV_DATABASE_URL` is set |
+| Tests, browser tests, previews | Test | A temporary file named in `NETWATCH_DATABASE_URL`. Refuses to start without one |
+
+The log names the database at startup, for example `Database (production): C:\ProgramData\NetWatch\netwatch.db`.
+
 **Keep the database out of OneDrive.** Syncing can lock the file or copy it in the middle of a write. NetWatch logs a warning at startup when the path contains "OneDrive". To move an existing database, make a backup, change the setting, then restore the backup (see below).
 
 Expect about 600 MB for seven days of samples on a PC with five network adapters. `TELEMETRY_RETENTION_DAYS` changes how long samples are kept.
@@ -97,7 +108,7 @@ Set `NETWATCH_ENV=production` in `backend/.env` for this, because the task does 
 | Address | Sign-in | Meaning |
 | --- | --- | --- |
 | `/api/health` | No | The process answers. Always 200 |
-| `/api/health/ready` | No | 200 only while samples are being stored, else 503. Use this after an update or restore |
+| `/api/health/ready` | No | 200 only while samples are being stored and the CPU and network readings are current, else 503. Ping, devices, connections and packet capture do not count. Use this after an update or restore |
 | `/api/health/detailed` | Yes | Database, each collector, and how often workers were restarted |
 
 `telemetry_status` is `STOPPED`, `WARMING_UP`, `LIVE`, or `STALE` when no sample was stored for 15 seconds. Collectors are `running`, `stale` (alive but without recent results), `failed` or `stopped`.
@@ -114,7 +125,7 @@ A backup is safe while NetWatch runs. It is checked before it counts as done.
 venv\Scripts\python -m backend.tools.database backup --to D:\NetWatchBackups --keep 7
 ```
 
-A network share works as the target too. `--keep 7` removes the oldest backups this tool made, and never any other file. Without `--to`, backups go to a `backups` folder beside the database. Keep a copy on another disk.
+The tool first prints the database it reads, for example `Database: C:\ProgramData\NetWatch\netwatch.db (production database)`. Run it where `NETWATCH_ENV=production` applies, or name the file: `--database C:\ProgramData\NetWatch\netwatch.db`. In a development shell without either it refuses. A network share works as the target too. `--keep 7` removes the oldest backups this tool made, and never any other file. Without `--to`, backups go to a `backups` folder beside the database. Keep a copy on another disk.
 
 Check an old backup at any time:
 

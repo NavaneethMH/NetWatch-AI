@@ -4,6 +4,9 @@ Benchmark index performance: status index vs timestamp index on protocol_metrics
 
 import sqlite3
 import time
+# Reads a real database, so it must be named in NETWATCH_DATABASE_URL (use a copy).
+from backend.tests.isolated_db import require_named_database
+require_named_database()
 from backend.services.analytics_service import _raw_conn
 
 conn = _raw_conn()
