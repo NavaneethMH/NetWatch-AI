@@ -67,6 +67,9 @@ print(f"  -> Scapy version: {scapy.__version__}")
 
 # ── 2. Real Packet Binary Decoding ───────────────────────────────────────────
 print("\n== 2. Real Packet Binary Decoding ==")
+# Made-up data only: never the production or development database.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.collectors.packets import parse_raw_ip_packet
 
 # Synthesize IPv4 TCP packet

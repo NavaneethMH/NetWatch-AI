@@ -2,7 +2,10 @@
 
 Every worker loop already survives ordinary errors. This covers the rest, so one
 unexpected exception does not silence a collector until someone restarts NetWatch.
-A thread that hangs cannot be restarted; the health check reports it as stale.
+
+A worker with ``recover_if_stalled()`` (the CPU and network samplers) also gets a
+hung thread replaced, within that worker's bounds. For the others a hung thread
+cannot be restarted safely; the health check reports it as stale.
 """
 from __future__ import annotations
 
@@ -41,7 +44,13 @@ class WorkerSupervisor:
     def check(self) -> None:
         for name, worker in self._workers.items():
             thread = worker._thread
-            if self._stop_event.is_set() or not worker._is_running or thread is None or thread.is_alive():
+            if self._stop_event.is_set() or not worker._is_running or thread is None:
+                continue
+            if thread.is_alive():
+                # Workers that can replace a hung thread do so within their own bounds.
+                recover = getattr(worker, "recover_if_stalled", None)
+                if recover is not None and recover():
+                    self.restarts[name] = self.restarts.get(name, 0) + 1
                 continue
             logger.error("Background worker '%s' died. Restarting it.", name)
             self.restarts[name] = self.restarts.get(name, 0) + 1

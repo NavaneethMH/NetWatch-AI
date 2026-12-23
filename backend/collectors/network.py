@@ -8,6 +8,7 @@ import threading
 from typing import Dict, Optional, Tuple, List
 from datetime import datetime, timezone
 import logging
+from backend.collectors.sampler import BackgroundSampler
 from backend.schemas.network import (
     NetworkThroughputResponse,
     InterfaceThroughput
@@ -18,7 +19,7 @@ logger = logging.getLogger("netwatch.collectors.network")
 def get_utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-class NetworkCollector:
+class NetworkCollector(BackgroundSampler):
     """Calculates genuine real-time network throughput (Mbps) from psutil byte counters.
     Obtains one single pernic=True snapshot to derive both aggregate and per-interface counters.
     """
@@ -55,12 +56,35 @@ class NetworkCollector:
         self._last_read_mono: float = time.monotonic()
         self._read_failing: bool = False
 
-        # Background sampling thread
-        self._sampler_thread = threading.Thread(target=self._background_sampler, daemon=True)
-        self._sampler_thread.start()
+        # Background sampling thread. It is supervised: restarted if it dies, replaced
+        # if it hangs. Readings older than this count as stale (see collect()).
+        self._init_sampler(
+            "Network sampler", retry_seconds=self.sample_interval,
+            stall_after_seconds=lambda: self._stale_after,
+        )
+        self.start()
 
-    def _sample_once(self):
-        """Samples one single pernic=True snapshot and derives aggregate and per-interface Mbps."""
+    @property
+    def _stale_after(self) -> float:
+        """Readings older than this are not current. Follows the sample interval."""
+        return max(10.0, self.sample_interval * 5)
+
+    def _sample_step(self, generation: int) -> None:
+        """One reading, then the wait until the next. The first reading has no wait before it."""
+        self._sample_once(generation)
+        time.sleep(self.sample_interval)
+
+    def is_stale(self) -> bool:
+        """True when the counters have not been read recently, for any reason."""
+        with self._lock:
+            return time.monotonic() - self._last_read_mono > self._stale_after
+
+    def _sample_once(self, generation: Optional[int] = None):
+        """Samples one single pernic=True snapshot and derives aggregate and per-interface Mbps.
+
+        ``generation`` is the sampling thread's; a thread that was replaced while it
+        waited for the counters saves nothing.
+        """
         now_mono = time.monotonic()
 
         # 1. Obtain single pernic=True snapshot
@@ -73,6 +97,8 @@ class NetworkCollector:
             if not self._read_failing:
                 logger.error("Network counters could not be read: %s", e)
             self._read_failing = True
+            return
+        if generation is not None and not self._is_current(generation):
             return
         if self._read_failing:
             logger.info("Network counters are readable again.")
@@ -155,20 +181,10 @@ class NetworkCollector:
 
             self._interfaces_throughput = iface_list
 
-    def _background_sampler(self):
-        """Continuous background thread sampling counters at fixed intervals."""
-        self._sample_once()
-        while True:
-            time.sleep(self.sample_interval)
-            try:
-                self._sample_once()
-            except Exception:
-                logger.exception("Unexpected error while sampling network counters.")
-
     def collect(self) -> NetworkThroughputResponse:
         with self._lock:
             # An old rate must not be shown as the current one.
-            is_stale = time.monotonic() - self._last_read_mono > max(10.0, self.sample_interval * 5)
+            is_stale = time.monotonic() - self._last_read_mono > self._stale_after
             is_ready = self._is_ready and not is_stale
             return NetworkThroughputResponse(
                 timestamp=time.time(),

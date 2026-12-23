@@ -23,22 +23,78 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _database_url() -> str:
-    """The configured database, or the default file beside the code.
+# The production database when NETWATCH_DATABASE_URL does not name another one.
+PRODUCTION_DEFAULT_DATABASE_URL = f"sqlite:///{BASE_DIR}/database/netwatch.db"
 
-    Tests, test scripts and previews must never land on the operator's database by
-    accident. They set NETWATCH_REQUIRE_DATABASE_URL, and anything running under
-    pytest counts as such a context, so a missing NETWATCH_DATABASE_URL stops them.
+
+def _same_database(first: str, second: str) -> bool:
+    """True when two database URLs lead to the same database."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        a, b = make_url(first), make_url(second)
+    except Exception:
+        return first.strip() == second.strip()
+    if a.get_backend_name() == "sqlite" and b.get_backend_name() == "sqlite":
+        if not a.database or not b.database or ":memory:" in (a.database, b.database):
+            return False
+        return os.path.normcase(os.path.realpath(a.database)) == os.path.normcase(
+            os.path.realpath(b.database)
+        )
+    return a.render_as_string(hide_password=False) == b.render_as_string(hide_password=False)
+
+
+def describe_database(url: str) -> str:
+    """The file path of a SQLite URL, or the URL with any password hidden."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        parsed = make_url(url)
+    except Exception:
+        return "an unreadable database URL"
+    if parsed.get_backend_name() == "sqlite":
+        return parsed.database or ":memory:"
+    return parsed.render_as_string(hide_password=True)
+
+
+def _database_url(environment: str) -> tuple[str, str]:
+    """Return the database for this kind of run, and the kind: test, production or development.
+
+    * Tests, test scripts and previews set NETWATCH_REQUIRE_DATABASE_URL, and anything
+      running under pytest counts too. They must name their database in
+      NETWATCH_DATABASE_URL, so they never land on the operator's.
+    * Production uses NETWATCH_DATABASE_URL, or the default file beside the code.
+    * Development must name its own database in NETWATCH_DEV_DATABASE_URL. It never
+      uses NETWATCH_DATABASE_URL, because backend/.env holds the production value, and
+      it refuses a path that is the production database.
     """
     configured = os.getenv("NETWATCH_DATABASE_URL", "").strip()
-    if configured:
-        return configured
     if _env_bool("NETWATCH_REQUIRE_DATABASE_URL", False) or "pytest" in sys.modules:
+        if not configured:
+            raise RuntimeError(
+                "NETWATCH_DATABASE_URL is not set. Tests and previews must name their own "
+                "database, so they never write to the real one."
+            )
+        return configured, "test"
+
+    if environment == "production":
+        return configured or PRODUCTION_DEFAULT_DATABASE_URL, "production"
+
+    development = os.getenv("NETWATCH_DEV_DATABASE_URL", "").strip()
+    if not development:
         raise RuntimeError(
-            "NETWATCH_DATABASE_URL is not set. Tests and previews must name their own "
-            "database, so they never write to the real one."
+            "NETWATCH_DEV_DATABASE_URL is not set. Development needs its own database: "
+            "start it with run_backend.bat, which names one outside the project folder, "
+            "or set NETWATCH_DEV_DATABASE_URL yourself. Real monitoring uses "
+            "run_production.bat."
         )
-    return f"sqlite:///{BASE_DIR}/database/netwatch.db"
+    for production in (configured, PRODUCTION_DEFAULT_DATABASE_URL):
+        if production and _same_database(development, production):
+            raise RuntimeError(
+                "NETWATCH_DEV_DATABASE_URL leads to the production database. Development "
+                "must use a database of its own."
+            )
+    return development, "development"
 
 
 _NUMERIC_DETECTION_SETTINGS = (
@@ -77,8 +133,10 @@ class Settings:
     API_V1_STR: str = "/api"
     # Database URL. Defaults to the embedded SQLite database. Any SQLAlchemy URL
     # is accepted, but the analytics/retention paths currently require SQLite.
-    DATABASE_URL: str = f"sqlite:///{BASE_DIR}/database/netwatch.db"
+    DATABASE_URL: str = PRODUCTION_DEFAULT_DATABASE_URL
     SQLITE_URL: str = DATABASE_URL  # backward-compatible alias
+    # "production", "development" or "test": which rule chose DATABASE_URL.
+    DATABASE_ROLE: str = "production"
     
     # Telemetry sampling & persistence configuration
     SAMPLING_INTERVAL_SECONDS: float = 2.0  # Background tick rate
@@ -248,7 +306,7 @@ class Settings:
         )
         self.TELEMETRY_RETENTION_DAYS = _env_number("TELEMETRY_RETENTION_DAYS", 7)
 
-        self.DATABASE_URL = _database_url()
+        self.DATABASE_URL, self.DATABASE_ROLE = _database_url(self.ENVIRONMENT)
         self.SQLITE_URL = self.DATABASE_URL
 
         cors_raw = os.getenv("NETWATCH_CORS_ORIGINS") or os.getenv("CORS_ORIGINS", "")

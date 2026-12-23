@@ -30,6 +30,8 @@ GitHub Actions runs all of these on every pull request, and checks dependencies 
 | Live stream: access, capacity, slow clients, sign-out, age of data | `test_websocket_capacity.py`, `test_security_hardening.py`, `test_reliability.py` |
 | Threat and packet-loss rules | `test_detection.py`, `test_phase8_alerts.py` |
 | Storage, retention, collectors, restarts, start and stop, migrations | `test_reliability.py` |
+| CPU and network samplers: logged errors, restarts, bounded replacement of hung threads, readiness | `test_sampler_recovery.py` |
+| Which database development, production, tests and the backup tool use | `test_database_guard.py`, `test_backup_restore.py` |
 | Backup and restore, including damaged files and a running server | `test_backup_restore.py` |
 | Tests, scripts and previews never fall back to the real database | `test_database_guard.py`, `test_displayed_data.py` |
 | Dashboard files, launch checks, a real server process | `test_production_mode.py` |
@@ -48,6 +50,7 @@ GitHub Actions runs all of these on every pull request, and checks dependencies 
 ## Adding tests
 
 - `backend/tests/conftest.py` points pytest at a temporary database before anything is imported. A script that is run directly must call `use_temporary_database()` from `isolated_db.py` first.
+- A script that studies a real database calls `require_named_database()` instead, and refuses to run until `NETWATCH_DATABASE_URL` names a file, ideally a copy. `test_database_guard.py` checks that every script runnable outside pytest does one or the other before importing the backend.
 - Under pytest, or with `NETWATCH_REQUIRE_DATABASE_URL=1`, the backend refuses to start without `NETWATCH_DATABASE_URL` instead of using `backend/database/netwatch.db`. A script that has to read a running server's database, such as `test_phase9_exitgate.py`, needs that database named explicitly.
 - In the frontend, `src/test/helpers.ts` has a fake WebSocket, a fake API and sample messages.
 - After writing a test for a fix, undo the fix once and check that the test fails.

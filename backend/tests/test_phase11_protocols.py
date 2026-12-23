@@ -39,6 +39,9 @@ import time
 import uuid
 from fastapi.testclient import TestClient
 
+# When run directly: made-up data only, never a real database. No effect under pytest.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.main import app
 from backend.collectors.packets import (
     PacketCollector,

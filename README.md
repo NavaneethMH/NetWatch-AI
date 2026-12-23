@@ -34,7 +34,7 @@ Double-click [`start_servers.bat`](start_servers.bat) or run:
 ```cmd
 start_servers.bat
 ```
-This automatically boots both the FastAPI backend and Vite frontend dev servers in dedicated windows.
+This automatically boots both the FastAPI backend and Vite frontend dev servers in dedicated windows. Development uses its own database, `%LOCALAPPDATA%\NetWatch\dev\netwatch-dev.db`, never the production one. Real monitoring runs through `run_production.bat`.
 
 ### 1. Prerequisites
 - Python 3.12
@@ -119,7 +119,8 @@ Optional hardening: set `NETWATCH_TOTP_SECRET` to require an RFC 6238 one-time c
 | `NETWATCH_ENABLE_DOCS` | on in dev, off in production | Serve `/docs`, `/redoc`, and `/openapi.json`. Disabled docs return 404. |
 | `NETWATCH_SERVE_DASHBOARD` | off in dev, on in production | Serve the built dashboard from `frontend/dist`. |
 | `NETWATCH_PUBLIC_HEALTH` | `true` | Expose the minimal `/api/health` and `/api/health/ready` probes without authentication. Detailed diagnostics at `/api/health/detailed` always require auth. |
-| `NETWATCH_DATABASE_URL` | `sqlite:///backend/database/netwatch.db` | SQLAlchemy database URL. SQLite is the supported single-node default; analytics/retention helpers currently require SQLite. Keep it out of synced folders such as OneDrive. |
+| `NETWATCH_DEV_DATABASE_URL` | *(set by `run_backend.bat`)* | Development's own database. Development never reads `NETWATCH_DATABASE_URL`, refuses to start without this, and refuses a path that is the production database. |
+| `NETWATCH_DATABASE_URL` | `sqlite:///backend/database/netwatch.db` | The production database (`NETWATCH_ENV=production`), and the temporary database of tests and previews. SQLAlchemy database URL. SQLite is the supported single-node default; analytics/retention helpers currently require SQLite. Keep it out of synced folders such as OneDrive. |
 | `TELEMETRY_RETENTION_DAYS` | `7` | Days of samples to keep. Alerts and devices are always kept. |
 | `NETWATCH_SSL_CERTFILE` / `NETWATCH_SSL_KEYFILE` | *(empty)* | Enable TLS on the built-in launcher. Setting only one stops the start. |
 | `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. Credentialed requests require explicit origins. |

@@ -2,6 +2,9 @@ import sys
 sys.path.insert(0, r'c:\Users\navan\OneDrive\Desktop\NetWatch AI')
 
 import unittest
+# When run directly: made-up data only, never a real database. No effect under pytest.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.collectors.packets import PacketCollector, PacketMetadata, parse_raw_ip_packet
 
 class TestProtocolAccountingSuite(unittest.TestCase):

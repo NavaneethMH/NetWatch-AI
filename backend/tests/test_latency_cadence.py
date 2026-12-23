@@ -3,6 +3,9 @@ sys.path.insert(0, r'c:\Users\navan\OneDrive\Desktop\NetWatch AI')
 
 import time
 import statistics
+# When run directly: made-up data only, never a real database. No effect under pytest.
+from backend.tests.isolated_db import use_temporary_database
+use_temporary_database()
 from backend.collectors.latency import LatencyCollector
 from backend.schemas.latency import LatencySnapshot
 
