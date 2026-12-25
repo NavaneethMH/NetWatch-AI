@@ -12,7 +12,7 @@ One Python process does everything: it collects data, stores it in SQLite, and s
 - **One instance per PC.** NetWatch reports on the PC it runs on.
 - **Never use `uvicorn --workers`.** Start it with `python -m backend.run` or `run_production.bat`. The plain `uvicorn` command ignores the HTTPS and proxy settings.
 
-Development is different: `start_servers.bat` runs the Vite development server on plain HTTP. Do not use it for production.
+Development is different: `start_servers.bat` runs the Vite development server on plain HTTP, on this PC only unless it is started with `--lan`. Do not use it for production.
 
 ## Install [tested]
 
@@ -45,9 +45,9 @@ Put settings in `backend/.env`. [.env.example](../.env.example) lists all of the
 | `NETWATCH_ENV` | `production`. `run_production.bat` sets it. Turns on the dashboard, turns off the API documentation pages, and refuses to start without a key |
 | `NETWATCH_API_KEY` | Required. Create one with `venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `NETWATCH_DATABASE_URL` | A folder that is not synced, e.g. `sqlite:///C:/ProgramData/NetWatch/netwatch.db` |
-| `NETWATCH_HOST` | `127.0.0.1` for this PC only, `0.0.0.0` for other devices too. Use HTTPS for the second |
+| `NETWATCH_HOST` | `127.0.0.1` for this PC only, `0.0.0.0` for other devices too. The second needs HTTPS: production refuses to start on a network address without it, unless `NETWATCH_ALLOW_PLAINTEXT_NETWORK=1` is set |
 | `NETWATCH_SSL_CERTFILE`, `NETWATCH_SSL_KEYFILE` | Set both or neither. With only one, NetWatch refuses to start |
-| `NETWATCH_CORS_ORIGINS` | Every address you open the dashboard at, e.g. `https://192.168.1.20:8000,https://localhost:8000`. Without it, sign-in works but live data is refused |
+| `NETWATCH_CORS_ORIGINS` | Every address you open the dashboard at, e.g. `https://192.168.1.20:8000,https://localhost:8000`. Without it, a browser at that address cannot sign in or receive live data |
 | `NETWATCH_TOTP_SECRET` | Optional second factor |
 
 ### Which database each way of starting uses
@@ -169,7 +169,8 @@ The version before this one runs on the updated database, so the backup is neede
 | --- | --- |
 | "Another NetWatch process … is already using this database" | It is already running, perhaps as a scheduled task. Stop that one |
 | The API works but there is no dashboard | It was not built. Run the two `npm` commands, then restart |
-| Signed in, but "Sign in to see live data" | The address is missing from `NETWATCH_CORS_ORIGINS` |
+| Sign-in fails with "CSRF check failed: request origin not allowed", or signed in but "Sign in to see live data" | The address is missing from `NETWATCH_CORS_ORIGINS` |
+| "Refusing to listen on … without HTTPS in production" | `NETWATCH_HOST` is a network address and HTTPS is off. Set `NETWATCH_SSL_CERTFILE` and `NETWATCH_SSL_KEYFILE`, or keep `NETWATCH_HOST=127.0.0.1` |
 | "New readings aren't being saved" | The database cannot be written. Check free disk space, permissions and the log. Live values continue, history and alerts are paused |
 | "Migration failed … No changes were kept" | Read the error above it. The database is unchanged, so the previous version still works |
 | Protocols says "Permission required" | Install Npcap or run as administrator |

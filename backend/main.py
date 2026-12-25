@@ -91,6 +91,32 @@ def _is_auth_path(path: str) -> bool:
     """Auth routes are reachable without a session so login can happen."""
     return path == "/api/auth" or path.startswith("/api/auth/")
 
+
+def _origin_refused(request: Request) -> bool:
+    """True when a browser sent this write from an origin that is not configured.
+
+    Only enforced when the browser supplies Origin or Referer. Non-browser clients
+    (curl, scripts, service integrations) send neither, authenticate with the
+    secret header, and cannot be driven by a victim's browser.
+    """
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    if not origin and not referer:
+        return False
+    allowed_origins = set(settings.CORS_ORIGINS)
+    origin_ok = origin in allowed_origins if origin else False
+    referer_ok = bool(referer) and any(
+        referer == o or referer.startswith(o + "/") for o in allowed_origins
+    )
+    return not origin_ok and not referer_ok
+
+
+def _csrf_refusal() -> JSONResponse:
+    return build_auth_denied_response(
+        "CSRF check failed: request origin not allowed.",
+        status_code=status.HTTP_403_FORBIDDEN,
+    )
+
 # ==============================================================================
 # SINGLE-WORKER ENFORCEMENT & ARCHITECTURE SPECIFICATION
 #
@@ -233,7 +259,8 @@ async def auth_middleware(request: Request, call_next):
     - If NETWATCH_API_KEY is not configured, ALL requests are denied 403.
     - Otherwise the caller must present either a valid HttpOnly session cookie or
       a valid X-NetWatch-Key header.
-    - State-changing methods on operator endpoints also require a CSRF origin check.
+    - State-changing methods on operator and auth endpoints also require a CSRF
+      origin check when the browser sends Origin or Referer.
     """
     path = request.url.path
 
@@ -251,8 +278,13 @@ async def auth_middleware(request: Request, call_next):
     if _is_public_path(path):
         return await call_next(request)
 
-    # Login/logout/ticket issuance authenticate themselves.
+    # Login/logout/ticket issuance authenticate themselves. Their writes still get
+    # the origin check: SameSite=Strict lets a page on another port of the same
+    # host send the session cookie, and "sign out everywhere" needs no body or
+    # custom header, so a browser would send it without a CORS preflight.
     if _is_auth_path(path):
+        if request.method in _STATE_CHANGING_METHODS and _origin_refused(request):
+            return _csrf_refusal()
         return await call_next(request)
 
     # WebSocket upgrades cannot send custom headers from browsers; the WS endpoint
@@ -279,23 +311,9 @@ async def auth_middleware(request: Request, call_next):
         )
 
     # CSRF protection for state-changing requests on operator endpoints.
-    # Only enforce when the browser supplies Origin/Referer. Non-browser clients
-    # (curl, scripts, service integrations) authenticate with the secret header and
-    # cannot be driven by a victim's browser, so they are allowed without these headers.
     if request.method in _STATE_CHANGING_METHODS and _is_state_changing_path(path):
-        origin = request.headers.get("origin")
-        referer = request.headers.get("referer")
-        if origin or referer:
-            allowed_origins = set(settings.CORS_ORIGINS)
-            origin_ok = origin in allowed_origins if origin else False
-            referer_ok = bool(referer) and any(
-                referer == o or referer.startswith(o + "/") for o in allowed_origins
-            )
-            if not origin_ok and not referer_ok:
-                return build_auth_denied_response(
-                    "CSRF check failed: request origin not allowed.",
-                    status_code=status.HTTP_403_FORBIDDEN,
-                )
+        if _origin_refused(request):
+            return _csrf_refusal()
 
     return await call_next(request)
 

@@ -125,12 +125,63 @@ def test_half_a_tls_setup_is_refused(monkeypatch):
 
 
 def test_plain_http_on_the_network_is_warned_about(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
     monkeypatch.setattr(settings, "SSL_CERTFILE", "")
     monkeypatch.setattr(settings, "SSL_KEYFILE", "")
     run.check_transport("127.0.0.1")
     assert caplog.text == ""
     run.check_transport("0.0.0.0")
     assert "without HTTPS" in caplog.text
+
+
+def _plain_production(monkeypatch):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "SSL_CERTFILE", "")
+    monkeypatch.setattr(settings, "SSL_KEYFILE", "")
+    monkeypatch.delenv(run.ALLOW_PLAINTEXT_NETWORK, raising=False)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.20", "my-pc", "10.0.0.5"])
+def test_production_refuses_plain_http_on_the_network(monkeypatch, host):
+    _plain_production(monkeypatch)
+    with pytest.raises(SystemExit, match="without HTTPS in production") as refusal:
+        run.check_transport(host)
+    assert run.ALLOW_PLAINTEXT_NETWORK in str(refusal.value), "the message must name the override"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST", "::1", "[::1]"])
+def test_production_on_this_machine_needs_no_https(monkeypatch, caplog, host):
+    _plain_production(monkeypatch)
+    run.check_transport(host)
+    assert caplog.text == ""
+
+
+def test_production_plain_http_on_the_network_needs_an_explicit_opt_in(monkeypatch, caplog):
+    _plain_production(monkeypatch)
+    monkeypatch.setenv(run.ALLOW_PLAINTEXT_NETWORK, "1")
+    run.check_transport("0.0.0.0")
+    assert "without HTTPS" in caplog.text
+    monkeypatch.setenv(run.ALLOW_PLAINTEXT_NETWORK, "0")
+    with pytest.raises(SystemExit):
+        run.check_transport("0.0.0.0")
+
+
+def test_production_with_https_may_listen_on_the_network(monkeypatch, caplog):
+    _plain_production(monkeypatch)
+    monkeypatch.setattr(settings, "SSL_CERTFILE", "cert.pem")
+    monkeypatch.setattr(settings, "SSL_KEYFILE", "key.pem")
+    run.check_transport("0.0.0.0")
+    assert caplog.text == ""
+
+
+def test_the_launcher_refuses_before_starting_the_server(monkeypatch):
+    _plain_production(monkeypatch)
+    monkeypatch.setenv("NETWATCH_HOST", "0.0.0.0")
+    started = []
+    monkeypatch.setattr(run.uvicorn, "run", lambda *a, **k: started.append(k))
+    with pytest.raises(SystemExit):
+        run.main()
+    assert started == [], "uvicorn must not start after the refusal"
 
 
 # ─── The real process ────────────────────────────────────────────────────────

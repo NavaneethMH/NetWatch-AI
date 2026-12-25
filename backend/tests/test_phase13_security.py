@@ -510,6 +510,94 @@ def test_logout_all_requires_authentication(monkeypatch):
     assert client.post("/api/auth/logout-all").status_code == 401
 
 
+# ─── Origin check on auth writes ──────────────────────────────────────────────
+# SameSite=Strict still sends the cookie from another port of the same host, and
+# logout-all needs no body or custom header, so a browser sends it without a
+# CORS preflight. The auth routes therefore check Origin/Referer like the
+# operator routes do.
+
+CONFIGURED_ORIGIN = "http://localhost:5173"
+FOREIGN_ORIGIN = "http://localhost:3000"   # same site, different port
+
+
+def _origins(monkeypatch):
+    monkeypatch.setattr(settings, "API_KEY", VALID_KEY)
+    monkeypatch.setattr(settings, "CORS_ORIGINS", [CONFIGURED_ORIGIN])
+
+
+def _sign_in():
+    res = client.post("/api/auth/session", json={"api_key": VALID_KEY}, headers={"Origin": CONFIGURED_ORIGIN})
+    assert res.status_code == 200
+
+
+def test_logout_all_from_a_foreign_origin_is_refused_and_changes_nothing(monkeypatch):
+    _origins(monkeypatch)
+    _sign_in()
+    res = client.post("/api/auth/logout-all", headers={"Origin": FOREIGN_ORIGIN})
+    assert res.status_code == 403
+    assert "csrf" in res.json()["detail"].lower()
+    assert client.get("/api/system/current").status_code == 200, "the session must survive"
+
+
+@pytest.mark.parametrize("method, path", [
+    ("POST", "/api/auth/session"),
+    ("DELETE", "/api/auth/session"),
+    ("POST", "/api/auth/logout-all"),
+    ("POST", "/api/auth/ws-ticket"),
+])
+def test_auth_writes_from_a_foreign_origin_are_refused(monkeypatch, method, path):
+    _origins(monkeypatch)
+    _sign_in()
+    body = {"api_key": VALID_KEY} if (method, path) == ("POST", "/api/auth/session") else None
+    res = client.request(method, path, json=body, headers={"Origin": FOREIGN_ORIGIN})
+    assert res.status_code == 403
+    assert client.get("/api/system/current").status_code == 200, "a refused write changes nothing"
+
+
+def test_a_foreign_referer_alone_is_refused(monkeypatch):
+    _origins(monkeypatch)
+    res = client.post(
+        "/api/auth/logout-all",
+        headers={"X-NetWatch-Key": VALID_KEY, "Referer": FOREIGN_ORIGIN + "/page"},
+    )
+    assert res.status_code == 403
+
+
+def test_auth_writes_from_the_configured_origin_still_work(monkeypatch):
+    _origins(monkeypatch)
+    _sign_in()
+    assert client.post("/api/auth/ws-ticket", headers={"Origin": CONFIGURED_ORIGIN}).status_code == 200
+    assert client.post(
+        "/api/auth/logout-all", headers={"Referer": CONFIGURED_ORIGIN + "/settings"}
+    ).status_code == 200
+    assert client.get("/api/system/current").status_code == 401
+
+
+def test_scripts_without_origin_are_unaffected(monkeypatch):
+    _origins(monkeypatch)
+    key = {"X-NetWatch-Key": VALID_KEY}
+    assert client.post("/api/auth/ws-ticket", headers=key).status_code == 200
+    assert client.post("/api/auth/logout-all", headers=key).status_code == 200
+    assert client.post("/api/auth/session", json={"api_key": VALID_KEY}).status_code == 200
+
+
+def test_reading_the_session_is_not_origin_checked(monkeypatch):
+    """GET changes nothing; CORS already stops a foreign page from reading it."""
+    _origins(monkeypatch)
+    res = client.get("/api/auth/session", headers={"X-NetWatch-Key": VALID_KEY, "Origin": FOREIGN_ORIGIN})
+    assert res.status_code == 200
+
+
+def test_refused_foreign_sign_ins_do_not_count_toward_the_lockout(monkeypatch):
+    _origins(monkeypatch)
+    monkeypatch.setattr(settings, "LOGIN_MAX_ATTEMPTS", 2)
+    for _ in range(5):
+        assert client.post(
+            "/api/auth/session", json={"api_key": "wrong"}, headers={"Origin": FOREIGN_ORIGIN}
+        ).status_code == 403
+    _sign_in()
+
+
 # ─── 7. Login lockout & MFA ───────────────────────────────────────────────────
 
 def test_login_lockout_after_repeated_failures(monkeypatch):
