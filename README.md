@@ -36,6 +36,8 @@ start_servers.bat
 ```
 This automatically boots both the FastAPI backend and Vite frontend dev servers in dedicated windows. Development uses its own database, `%LOCALAPPDATA%\NetWatch\dev\netwatch-dev.db`, never the production one. Real monitoring runs through `run_production.bat`.
 
+Both servers listen on this PC only. To open the dashboard from another device, start them with `start_servers.bat --lan`. That is plain HTTP, so anyone on the same network can read the operator key when someone signs in. For other devices, prefer production mode with HTTPS ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
+
 ### 1. Prerequisites
 - Python 3.12
 - Node.js 22 & npm
@@ -70,12 +72,15 @@ npm run dev
 ```
 Open `http://localhost:5173` in your browser.
 
-The backend binds to `127.0.0.1` by default. Other devices on your network can
-still open the dashboard at `http://<this-PC-IP>:5173`, because the Vite dev
-server proxies `/api` and `/ws` to the backend. Add that origin to
-`NETWATCH_CORS_ORIGINS`: browser WebSocket handshakes and operator actions from
-any origin not listed there are refused. Set `NETWATCH_HOST=0.0.0.0` only if
-other machines must call the API directly.
+The backend binds to `127.0.0.1` by default, and so does the Vite dev server.
+To let other devices open the dashboard at `http://<this-PC-IP>:5173`, start
+`run_frontend.bat --lan` (or `npm run dev -- --host 0.0.0.0`): the Vite dev
+server then proxies `/api` and `/ws` to the backend over plain HTTP. Add that
+origin to `NETWATCH_CORS_ORIGINS`: sign-in, sign-out, WebSocket handshakes and
+operator actions from a browser at any origin not listed there are refused.
+Set `NETWATCH_HOST=0.0.0.0` only if other machines must call the API directly,
+and then with HTTPS: production refuses plain HTTP on a network address unless
+`NETWATCH_ALLOW_PLAINTEXT_NETWORK=1`.
 
 ### Production
 
@@ -123,6 +128,8 @@ Optional hardening: set `NETWATCH_TOTP_SECRET` to require an RFC 6238 one-time c
 | `NETWATCH_DATABASE_URL` | `sqlite:///backend/database/netwatch.db` | The production database (`NETWATCH_ENV=production`), and the temporary database of tests and previews. SQLAlchemy database URL. SQLite is the supported single-node default; analytics/retention helpers currently require SQLite. Keep it out of synced folders such as OneDrive. |
 | `TELEMETRY_RETENTION_DAYS` | `7` | Days of samples to keep. Alerts and devices are always kept. |
 | `NETWATCH_SSL_CERTFILE` / `NETWATCH_SSL_KEYFILE` | *(empty)* | Enable TLS on the built-in launcher. Setting only one stops the start. |
+| `NETWATCH_HOST` | `127.0.0.1` | Bind address of the built-in launcher. A network address needs TLS in production. |
+| `NETWATCH_ALLOW_PLAINTEXT_NETWORK` | *(off)* | Set to `1` to let production listen on a network address without TLS. Anyone on the network can then read the operator key at sign-in. |
 | `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. Credentialed requests require explicit origins. |
 | `NETWATCH_SESSION_TTL` | `28800` | Session cookie lifetime in seconds (8 hours). |
 | `NETWATCH_COOKIE_SAMESITE` | `strict` | Session cookie `SameSite` policy: `strict`, `lax`, or `none`. Use `none` only with HTTPS and `NETWATCH_COOKIE_SECURE=true`. |

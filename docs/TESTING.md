@@ -26,7 +26,8 @@ GitHub Actions runs all of these on every pull request, and checks dependencies 
 
 | Area | Where |
 | --- | --- |
-| Sign-in, lockout, sign-out, access to every route | `test_phase13_security.py`, `test_security_hardening.py` |
+| Sign-in, lockout, sign-out, access to every route, origin checks on changes | `test_phase13_security.py`, `test_security_hardening.py` |
+| Development servers stay on this PC unless started with `--lan`; production refuses plain HTTP on the network | `test_launchers.py` (Windows), `test_production_mode.py` |
 | Live stream: access, capacity, slow clients, sign-out, age of data | `test_websocket_capacity.py`, `test_security_hardening.py`, `test_reliability.py` |
 | Threat and packet-loss rules | `test_detection.py`, `test_phase8_alerts.py` |
 | Storage, retention, collectors, restarts, start and stop, migrations | `test_reliability.py` |
