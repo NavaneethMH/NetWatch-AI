@@ -54,7 +54,7 @@ Put settings in `backend/.env`. [.env.example](../.env.example) lists all of the
 
 | Started with | Kind | Database |
 | --- | --- | --- |
-| `run_production.bat`, or the scheduled task with `NETWATCH_ENV=production` | Production | `NETWATCH_DATABASE_URL`, else `backend/database/netwatch.db` |
+| `run_production.bat`, the "NetWatch AI" sign-in task, or the SYSTEM task with `NETWATCH_ENV=production` | Production | `NETWATCH_DATABASE_URL`, else `backend/database/netwatch.db` |
 | `start_servers.bat` or `run_backend.bat` | Development | `NETWATCH_DEV_DATABASE_URL`, else `%LOCALAPPDATA%\NetWatch\dev\netwatch-dev.db`. Never the production database: it refuses to start on that file |
 | `python -m backend.run` with neither setting | Development | Refuses to start until `NETWATCH_DEV_DATABASE_URL` is set |
 | Tests, browser tests, previews | Test | A temporary file named in `NETWATCH_DATABASE_URL`. Refuses to start without one |
@@ -89,9 +89,65 @@ New-NetFirewallRule -DisplayName "NetWatch AI" -Direction Inbound -Protocol TCP 
 
 Packet capture needs Npcap or an administrator window. Everything else works without it.
 
-### Start with Windows
+### Start at sign-in, and back up daily [tested]
 
-Task Scheduler is built in and needs no extra software. Run as administrator. This registers a task that starts at boot and restarts after a failure:
+Task Scheduler is built in and needs no extra software. These two tasks run as your own account, with no administrator rights and no change to `backend/.env`:
+
+- **NetWatch AI** starts `run_production.bat` when you sign in, in a hidden window. It tries again every 15 minutes, so NetWatch is back within 15 minutes if it stops. A running NetWatch is left alone. Its log goes to `C:\ProgramData\NetWatch\logs\netwatch.log`, and the log of the run before is kept as `netwatch-previous.log`.
+- **NetWatch AI backup** makes a checked backup every day at 03:00, or as soon as possible after a missed run, into `C:\ProgramData\NetWatch\backups`, and keeps the newest 7. Its log goes to `C:\ProgramData\NetWatch\logs\backup.log`.
+
+Run this from the project folder in an ordinary PowerShell window. Project paths with spaces are not supported by these commands.
+
+```powershell
+$Repo = (Get-Location).Path; $Data = "C:\ProgramData\NetWatch"; $Logs = "$Data\logs"; $Backups = "$Data\backups"
+New-Item -ItemType Directory -Force $Logs, $Backups | Out-Null
+$User = "$env:USERDOMAIN\$env:USERNAME"
+$Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
+
+$run = "move /y $Logs\netwatch.log $Logs\netwatch-previous.log >nul 2>&1 & $Repo\run_production.bat < NUL > $Logs\netwatch.log 2>&1"
+$action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless cmd.exe /c $run" -WorkingDirectory $Repo
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At "00:00" -RepetitionInterval (New-TimeSpan -Minutes 15)).Repetition
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName "NetWatch AI" -Action $action -Trigger $trigger -Settings $settings -Principal $Principal | Out-Null
+
+$backup = "$Repo\venv\Scripts\python.exe -m backend.tools.database --database $Data\netwatch.db backup --to $Backups --keep 7 > $Logs\backup.log 2>&1"
+$action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless cmd.exe /c $backup" -WorkingDirectory $Repo
+$trigger = New-ScheduledTaskTrigger -Daily -At "03:00"
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+Register-ScheduledTask -TaskName "NetWatch AI backup" -Action $action -Trigger $trigger -Settings $settings -Principal $Principal | Out-Null
+```
+
+Start NetWatch now, without signing out and in again:
+
+```powershell
+Start-ScheduledTask -TaskName "NetWatch AI"
+```
+
+**Stopping NetWatch** (before a restore or an update). `Stop-ScheduledTask` alone is not enough: it ends the hidden window, but NetWatch keeps running. Pause the task, so it does not start NetWatch again, then end NetWatch:
+
+```powershell
+Disable-ScheduledTask -TaskName "NetWatch AI" | Out-Null
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'venv\\Scripts\\python\.exe.*backend\.run' } | ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F }
+```
+
+Recent writes are in the database's log file and are kept. Start it again afterwards:
+
+```powershell
+Enable-ScheduledTask -TaskName "NetWatch AI" | Out-Null; Start-ScheduledTask -TaskName "NetWatch AI"
+```
+
+Limits:
+- NetWatch runs only while you are signed in. Signing out stops it, and nothing runs before the first sign-in after a restart.
+- `conhost --headless` hides the window. It works on Windows 11 but is not documented by Microsoft. If it stops working, remove `conhost.exe --headless` from the action, so that `cmd.exe` runs in a visible window.
+- The backup runs only while you are signed in, and catches up after the next sign-in.
+- Both tasks keep everything on this disk. Copy `C:\ProgramData\NetWatch\backups` to another disk or computer as well.
+
+Packet capture needs Npcap. These tasks do not run as administrator.
+
+### Start before sign-in (not tested)
+
+To run NetWatch from boot, before anyone signs in, register it as SYSTEM instead. Run as administrator:
 
 ```powershell
 $folder = (Get-Location).Path
@@ -101,7 +157,7 @@ $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New
 Register-ScheduledTask -TaskName "NetWatch AI" -Action $action -Trigger $trigger -Settings $settings -User "SYSTEM" -RunLevel Highest
 ```
 
-Set `NETWATCH_ENV=production` in `backend/.env` for this, because the task does not use the batch file. SYSTEM has full control of the PC, so only administrators may be able to change the project folder, the virtual environment and `backend/.env`. These commands were checked for valid syntax but the task was not registered during testing.
+Set `NETWATCH_ENV=production` in `backend/.env` for this, because the task does not use the batch file. A plain `python -m backend.run`, and the backup tool in a plain shell, then act on the production database. SYSTEM has full control of the PC, so only administrators may be able to change the project folder, the virtual environment and `backend/.env`. Keep the project folder out of OneDrive, or set it to "Always keep on this device", because SYSTEM cannot download files that OneDrive has moved to the cloud. These commands were checked for valid syntax but the task was not registered during testing.
 
 ## Check that it works [tested]
 
@@ -119,13 +175,13 @@ curl.exe https://localhost:8000/api/health/ready --cacert netwatch-cert.pem
 
 ## Back up and restore [tested]
 
-A backup is safe while NetWatch runs. It is checked before it counts as done.
+A backup is safe while NetWatch runs. It is checked before it counts as done. The daily task above does this automatically.
 
 ```powershell
-venv\Scripts\python -m backend.tools.database backup --to D:\NetWatchBackups --keep 7
+venv\Scripts\python -m backend.tools.database --database C:\ProgramData\NetWatch\netwatch.db backup --to D:\NetWatchBackups --keep 7
 ```
 
-The tool first prints the database it reads, for example `Database: C:\ProgramData\NetWatch\netwatch.db (production database)`. Run it where `NETWATCH_ENV=production` applies, or name the file: `--database C:\ProgramData\NetWatch\netwatch.db`. In a development shell without either it refuses. A network share works as the target too. `--keep 7` removes the oldest backups this tool made, and never any other file. Without `--to`, backups go to a `backups` folder beside the database. Keep a copy on another disk.
+The tool first prints the database it reads, for example `Database: C:\ProgramData\NetWatch\netwatch.db (named with --database)`. Name the file with `--database`, as above: `backend/.env` usually says `development`, and without `--database` the tool then refuses. Where `NETWATCH_ENV=production` applies, it may be left out. A network share works as the target too. `--keep 7` removes the oldest backups this tool made, and never any other file. Without `--to`, backups go to a `backups` folder beside the database. Keep a copy on another disk.
 
 Check an old backup at any time:
 
@@ -133,10 +189,10 @@ Check an old backup at any time:
 venv\Scripts\python -m backend.tools.database verify D:\NetWatchBackups\netwatch-20260101-030000.db
 ```
 
-To restore, stop NetWatch first. The tool refuses while it runs.
+To restore, stop NetWatch first (with the scheduled task, see "Stopping NetWatch" above). The tool refuses while it runs.
 
 ```powershell
-venv\Scripts\python -m backend.tools.database restore D:\NetWatchBackups\netwatch-20260101-030000.db
+venv\Scripts\python -m backend.tools.database --database C:\ProgramData\NetWatch\netwatch.db restore D:\NetWatchBackups\netwatch-20260101-030000.db
 ```
 
 The previous database is kept beside the new one as `netwatch-before-restore-….db`. Restoring that file undoes the restore. Delete it once everything works. The backup file itself is not changed.
@@ -167,7 +223,8 @@ The version before this one runs on the updated database, so the backup is neede
 
 | Symptom | Cause and fix |
 | --- | --- |
-| "Another NetWatch process … is already using this database" | It is already running, perhaps as a scheduled task. Stop that one |
+| "Another NetWatch process … is already using this database" | It is already running, perhaps from the scheduled task. Stop that one (see "Stopping NetWatch") |
+| NetWatch stopped | Read `C:\ProgramData\NetWatch\logs\netwatch.log`, or `netwatch-previous.log` if it was started again since. The sign-in task starts it again within 15 minutes |
 | The API works but there is no dashboard | It was not built. Run the two `npm` commands, then restart |
 | Sign-in fails with "CSRF check failed: request origin not allowed", or signed in but "Sign in to see live data" | The address is missing from `NETWATCH_CORS_ORIGINS` |
 | "Refusing to listen on … without HTTPS in production" | `NETWATCH_HOST` is a network address and HTTPS is off. Set `NETWATCH_SSL_CERTFILE` and `NETWATCH_SSL_KEYFILE`, or keep `NETWATCH_HOST=127.0.0.1` |
