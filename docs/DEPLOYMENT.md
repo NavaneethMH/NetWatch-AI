@@ -114,7 +114,7 @@ Register-ScheduledTask -TaskName "NetWatch AI" -Action $action -Trigger $trigger
 $backup = "$Repo\venv\Scripts\python.exe -m backend.tools.database --database $Data\netwatch.db backup --to $Backups --keep 7 > $Logs\backup.log 2>&1"
 $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless cmd.exe /c $backup" -WorkingDirectory $Repo
 $trigger = New-ScheduledTaskTrigger -Daily -At "03:00"
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 4) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName "NetWatch AI backup" -Action $action -Trigger $trigger -Settings $settings -Principal $Principal | Out-Null
 ```
 
@@ -141,6 +141,7 @@ Limits:
 - NetWatch runs only while you are signed in. Signing out stops it, and nothing runs before the first sign-in after a restart.
 - `conhost --headless` hides the window. It works on Windows 11 but is not documented by Microsoft. If it stops working, remove `conhost.exe --headless` from the action, so that `cmd.exe` runs in a visible window.
 - The backup runs only while you are signed in, and catches up after the next sign-in.
+- The backup's time limit counts time spent in sleep or standby. 4 hours lets a backup that standby interrupted finish when the PC wakes, instead of being recorded as terminated (`0x41306`). A backup that is really stuck is still stopped, and the next day's run is not held up.
 - Both tasks keep everything on this disk. Copy `C:\ProgramData\NetWatch\backups` to another disk or computer as well.
 
 Packet capture needs Npcap. These tasks do not run as administrator.
