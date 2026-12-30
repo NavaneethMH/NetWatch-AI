@@ -12,8 +12,8 @@ import asyncio
 import websockets
 import json
 
-BASE_URL = "http://127.0.0.1:8000"
-WS_URL = "ws://127.0.0.1:8000/ws/telemetry"
+BASE_URL = "http://127.0.0.1:8470"
+WS_URL = "ws://127.0.0.1:8470/ws/telemetry"
 
 def test_api_current():
     print("\n--- Testing GET /api/latency/current ---")

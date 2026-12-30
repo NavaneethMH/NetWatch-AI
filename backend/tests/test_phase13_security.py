@@ -57,7 +57,7 @@ def _clear_client_cookies():
 
 def test_cors_allowed_origin():
     """Verify configured origin receives correct CORS headers and credentials flag."""
-    origin = "http://localhost:5173"
+    origin = "http://localhost:5470"
     res = client.get("/api/health", headers={"Origin": origin})
     assert res.status_code == 200
     assert res.headers.get("access-control-allow-origin") == origin
@@ -75,7 +75,7 @@ def test_cors_disallowed_origin():
 
 def test_cors_preflight_options():
     """Verify preflight OPTIONS request returns required methods and headers."""
-    origin = "http://localhost:5173"
+    origin = "http://localhost:5470"
     res = client.options(
         "/api/devices/scan",
         headers={
@@ -99,7 +99,7 @@ def test_cors_config_parsing_missing_and_malformed():
 
     # Default when env unset
     s_default = Settings()
-    assert "http://localhost:5173" in s_default.CORS_ORIGINS
+    assert "http://localhost:5470" in s_default.CORS_ORIGINS
     assert "*" not in s_default.CORS_ORIGINS
 
     # Custom valid origins (legacy variable name)

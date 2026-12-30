@@ -234,10 +234,10 @@ class Settings:
     SSL_CERTFILE: str = ""
     SSL_KEYFILE: str = ""
     CORS_ORIGINS: list = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
+        "http://localhost:5470",
+        "http://127.0.0.1:5470",
+        "http://localhost:8470",
+        "http://127.0.0.1:8470",
     ]
     WS_MAX_CLIENTS: int = 20
     # Proxies whose X-Forwarded-For entries are believed (addresses or networks).
@@ -314,10 +314,10 @@ class Settings:
             self.CORS_ORIGINS = [orig.strip() for orig in cors_raw.split(",") if orig.strip()]
         else:
             self.CORS_ORIGINS = [
-                "http://localhost:5173",
-                "http://127.0.0.1:5173",
-                "http://localhost:8000",
-                "http://127.0.0.1:8000",
+                "http://localhost:5470",
+                "http://127.0.0.1:5470",
+                "http://localhost:8470",
+                "http://127.0.0.1:8470",
             ]
 
         self.WS_MAX_CLIENTS = int(os.getenv("WS_MAX_CLIENTS", "20"))

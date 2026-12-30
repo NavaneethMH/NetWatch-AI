@@ -15,7 +15,7 @@ set "LAN_ARG="
 if /i "%~1"=="--lan" set "LAN_ARG=--lan"
 
 :: 1. Launch Backend Server in new window
-echo [1/2] Starting Backend Server (FastAPI on 127.0.0.1:8000)...
+echo [1/2] Starting Backend Server (FastAPI on 127.0.0.1:8470)...
 start "NetWatch AI - Backend" "%~dp0run_backend.bat"
 
 :: Wait 3 seconds
@@ -23,9 +23,9 @@ ping -n 4 127.0.0.1 >nul
 
 :: 2. Launch Frontend Dev Server in new window
 if defined LAN_ARG (
-    echo [2/2] Starting Frontend Dev Server ^(Vite on 0.0.0.0:5173, open to your network^)...
+    echo [2/2] Starting Frontend Dev Server ^(Vite on 0.0.0.0:5470, open to your network^)...
 ) else (
-    echo [2/2] Starting Frontend Dev Server ^(Vite on 127.0.0.1:5173, this PC only^)...
+    echo [2/2] Starting Frontend Dev Server ^(Vite on 127.0.0.1:5470, this PC only^)...
 )
 start "NetWatch AI - Frontend" "%~dp0run_frontend.bat" %LAN_ARG%
 
@@ -34,14 +34,14 @@ ping -n 4 127.0.0.1 >nul
 
 :: 3. Open browser
 echo.
-echo [3/3] Opening Dashboard in browser (http://localhost:5173)...
-start http://localhost:5173
+echo [3/3] Opening Dashboard in browser (http://localhost:5470)...
+start http://localhost:5470
 
 echo.
 echo ========================================================
 echo   NetWatch AI servers have been launched!
-echo     - Local Dashboard:   http://localhost:5173
-echo     - Backend API:       http://localhost:8000
+echo     - Local Dashboard:   http://localhost:5470
+echo     - Backend API:       http://localhost:8470
 if defined LAN_ARG (
     echo     - Network Dashboard: see the Frontend window for the address.
     echo   Plain HTTP: anyone on this network can read the operator key

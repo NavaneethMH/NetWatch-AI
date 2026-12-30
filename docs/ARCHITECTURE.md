@@ -17,7 +17,7 @@ FastAPI, one process, one worker
 SQLite (WAL mode), beside it a lock file
 ```
 
-In development the Vite server hosts the pages on port 5173 and forwards `/api` and `/ws`. In production the backend serves the built files itself. Setup is in [DEPLOYMENT.md](DEPLOYMENT.md).
+In development the Vite server hosts the pages on port 5470 and forwards `/api` and `/ws`. In production the backend serves the built files itself. Setup is in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Where things are
 

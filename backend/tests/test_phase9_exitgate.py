@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 9 Exit-Gate Verification Suite.
 Tests all 15 verification requirements from the Phase 9 spec.
-Connects to the live server at http://127.0.0.1:8000.
+Connects to the live server at http://127.0.0.1:8470.
 
 It also reads the server's database, so set NETWATCH_DATABASE_URL (or backend/.env)
 to that database. It only reads it, and will not fall back to the default file.
@@ -14,7 +14,7 @@ os.environ["NETWATCH_REQUIRE_DATABASE_URL"] = "1"
 import requests
 import json
 
-BASE = "http://127.0.0.1:8000"
+BASE = "http://127.0.0.1:8470"
 PASS = 0
 FAIL = 0
 
@@ -186,7 +186,7 @@ for path in ["/api/health", "/api/system/current", "/api/network/current",
 print("\n== 13. WebSocket Cadence Unchanged ==")
 import websockets, asyncio
 async def ws_check():
-    uri = "ws://127.0.0.1:8000/ws/telemetry"
+    uri = "ws://127.0.0.1:8470/ws/telemetry"
     msgs = []
     try:
         async with websockets.connect(uri, open_timeout=5) as ws:
