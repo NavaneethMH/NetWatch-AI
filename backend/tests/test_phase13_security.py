@@ -99,7 +99,7 @@ def test_cors_config_parsing_missing_and_malformed():
 
     # Default when env unset
     s_default = Settings()
-    assert "http://localhost:5173" in s_default.CORS_ORIGINS
+    assert "http://localhost:5470" in s_default.CORS_ORIGINS
     assert "*" not in s_default.CORS_ORIGINS
 
     # Custom valid origins (legacy variable name)

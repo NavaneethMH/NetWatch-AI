@@ -37,7 +37,7 @@ import asyncio
 import websockets
 import subprocess
 
-BASE = "http://127.0.0.1:8000"
+BASE = "http://127.0.0.1:8470"
 PASS = 0
 FAIL = 0
 
@@ -202,7 +202,7 @@ check("10 concurrent client requests return 200 OK", all(c == 200 for c in resul
 print("\n== 9. WebSocket Cadence & Protocols Summary ==")
 
 async def check_ws():
-    uri = "ws://127.0.0.1:8000/ws/telemetry"
+    uri = "ws://127.0.0.1:8470/ws/telemetry"
     async with websockets.connect(uri) as ws:
         msg1 = json.loads(await ws.recv())
         msg2 = json.loads(await ws.recv())

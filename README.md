@@ -70,10 +70,10 @@ cd frontend
 npm ci
 npm run dev
 ```
-Open `http://localhost:5173` in your browser.
+Open `http://localhost:5470` in your browser.
 
 The backend binds to `127.0.0.1` by default, and so does the Vite dev server.
-To let other devices open the dashboard at `http://<this-PC-IP>:5173`, start
+To let other devices open the dashboard at `http://<this-PC-IP>:5470`, start
 `run_frontend.bat --lan` (or `npm run dev -- --host 0.0.0.0`): the Vite dev
 server then proxies `/api` and `/ws` to the backend over plain HTTP. Add that
 origin to `NETWATCH_CORS_ORIGINS`: sign-in, sign-out, WebSocket handshakes and
@@ -130,7 +130,7 @@ Optional hardening: set `NETWATCH_TOTP_SECRET` to require an RFC 6238 one-time c
 | `NETWATCH_SSL_CERTFILE` / `NETWATCH_SSL_KEYFILE` | *(empty)* | Enable TLS on the built-in launcher. Setting only one stops the start. |
 | `NETWATCH_HOST` | `127.0.0.1` | Bind address of the built-in launcher. A network address needs TLS in production. |
 | `NETWATCH_ALLOW_PLAINTEXT_NETWORK` | *(off)* | Set to `1` to let production listen on a network address without TLS. Anyone on the network can then read the operator key at sign-in. |
-| `NETWATCH_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. Credentialed requests require explicit origins. |
+| `NETWATCH_CORS_ORIGINS` | `http://localhost:5470,http://127.0.0.1:5470,http://localhost:8470,http://127.0.0.1:8470` | Comma-separated list of allowed browser origins for CORS and CSRF checks. The legacy `CORS_ORIGINS` name is also accepted. Wildcards are not used. Credentialed requests require explicit origins. |
 | `NETWATCH_SESSION_TTL` | `28800` | Session cookie lifetime in seconds (8 hours). |
 | `NETWATCH_COOKIE_SAMESITE` | `strict` | Session cookie `SameSite` policy: `strict`, `lax`, or `none`. Use `none` only with HTTPS and `NETWATCH_COOKIE_SECURE=true`. |
 | `NETWATCH_COOKIE_SECURE` | *(auto)* | Force the `Secure` cookie flag. Auto-enabled for HTTPS requests when unset. |

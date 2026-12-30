@@ -47,7 +47,7 @@ Put settings in `backend/.env`. [.env.example](../.env.example) lists all of the
 | `NETWATCH_DATABASE_URL` | A folder that is not synced, e.g. `sqlite:///C:/ProgramData/NetWatch/netwatch.db` |
 | `NETWATCH_HOST` | `127.0.0.1` for this PC only, `0.0.0.0` for other devices too. The second needs HTTPS: production refuses to start on a network address without it, unless `NETWATCH_ALLOW_PLAINTEXT_NETWORK=1` is set |
 | `NETWATCH_SSL_CERTFILE`, `NETWATCH_SSL_KEYFILE` | Set both or neither. With only one, NetWatch refuses to start |
-| `NETWATCH_CORS_ORIGINS` | Every address you open the dashboard at, e.g. `https://192.168.1.20:8000,https://localhost:8000`. Without it, a browser at that address cannot sign in or receive live data |
+| `NETWATCH_CORS_ORIGINS` | Every address you open the dashboard at, e.g. `https://192.168.1.20:8470,https://localhost:8470`. Without it, a browser at that address cannot sign in or receive live data |
 | `NETWATCH_TOTP_SECRET` | Optional second factor |
 
 ### Which database each way of starting uses
@@ -78,7 +78,7 @@ Store both files outside the project folder, readable only by the account that r
 To let other devices connect, allow the port on private networks (PowerShell as administrator):
 
 ```powershell
-New-NetFirewallRule -DisplayName "NetWatch AI" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName "NetWatch AI" -Direction Inbound -Protocol TCP -LocalPort 8470 -Action Allow -Profile Private
 ```
 
 ## Start
@@ -171,7 +171,7 @@ Set `NETWATCH_ENV=production` in `backend/.env` for this, because the task does 
 `telemetry_status` is `STOPPED`, `WARMING_UP`, `LIVE`, or `STALE` when no sample was stored for 15 seconds. Collectors are `running`, `stale` (alive but without recent results), `failed` or `stopped`.
 
 ```powershell
-curl.exe https://localhost:8000/api/health/ready --cacert netwatch-cert.pem
+curl.exe https://localhost:8470/api/health/ready --cacert netwatch-cert.pem
 ```
 
 ## Back up and restore [tested]
@@ -246,7 +246,7 @@ Optional, for example to use an existing certificate setup. Keep `NETWATCH_HOST=
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:8000;
+    proxy_pass http://127.0.0.1:8470;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

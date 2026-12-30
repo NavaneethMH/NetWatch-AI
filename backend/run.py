@@ -13,7 +13,7 @@ Environment:
                    /api and /ws, so LAN dashboard users do not need the backend
                    exposed. Set 0.0.0.0 only to reach the API directly from
                    other machines, with TLS enabled.
-    NETWATCH_PORT  Bind port (default 8000)
+    NETWATCH_PORT  Bind port (default 8470)
     NETWATCH_SSL_CERTFILE / NETWATCH_SSL_KEYFILE  Enable HTTPS when both are set
     NETWATCH_ALLOW_PLAINTEXT_NETWORK  Set to 1 to let production listen on a
                    network address without HTTPS. Without it, production refuses.
@@ -80,7 +80,7 @@ def main(reload: bool = False) -> None:
     uvicorn.run(
         "backend.main:app",
         host=host,
-        port=int(os.getenv("NETWATCH_PORT", "").strip() or "8000"),
+        port=int(os.getenv("NETWATCH_PORT", "").strip() or "8470"),
         # Single-worker is a hard requirement for the in-process state backend.
         workers=1,
         reload=reload,

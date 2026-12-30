@@ -12,7 +12,7 @@ if not defined NETWATCH_DEV_DATABASE_URL (
 )
 
 echo Starting NetWatch AI Backend (development)...
-echo Local URL:  http://127.0.0.1:8000
+echo Local URL:  http://127.0.0.1:8470
 echo The log names the development database it uses.
 echo Set NETWATCH_SSL_CERTFILE and NETWATCH_SSL_KEYFILE in backend\.env to serve HTTPS.
 if exist "venv\Scripts\python.exe" (

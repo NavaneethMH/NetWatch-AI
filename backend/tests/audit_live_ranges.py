@@ -1,7 +1,7 @@
 import requests
 import json
 
-BASE = "http://127.0.0.1:8000"
+BASE = "http://127.0.0.1:8470"
 RANGES = ["5m", "15m", "1h", "6h", "24h", "7d", "all"]
 
 print("=== 1. Live API /api/analytics/timeseries ===")
