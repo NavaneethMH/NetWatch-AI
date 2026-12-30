@@ -119,6 +119,25 @@ def test_cors_config_parsing_missing_and_malformed():
         os.environ.pop("CORS_ORIGINS", None)
 
 
+def test_default_origins_follow_the_backend_port(monkeypatch):
+    """With NETWATCH_PORT set and no origin list, the dashboard's own origin is allowed."""
+    from backend.core.config import Settings
+
+    monkeypatch.delenv("NETWATCH_CORS_ORIGINS", raising=False)
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+
+    monkeypatch.delenv("NETWATCH_PORT", raising=False)
+    defaults = Settings().CORS_ORIGINS
+    assert "http://localhost:8470" in defaults and "http://127.0.0.1:8470" in defaults
+
+    monkeypatch.setenv("NETWATCH_PORT", "9123")
+    moved = Settings().CORS_ORIGINS
+    assert "http://localhost:9123" in moved and "http://127.0.0.1:9123" in moved
+    assert "http://localhost:8470" not in moved
+    # The Vite dev server keeps its own port.
+    assert "http://localhost:5470" in moved
+
+
 # ─── 2. Authentication Tests ──────────────────────────────────────────────────
 
 def test_configured_valid_key_allows_read(monkeypatch):

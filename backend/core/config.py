@@ -23,6 +23,31 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+# Default ports, kept clear of the 8000 and 5173 that other local projects use.
+DEFAULT_BACKEND_PORT = 8470
+DEV_FRONTEND_PORT = 5470
+
+
+def backend_port() -> int:
+    """The port the backend listens on: NETWATCH_PORT, else the default."""
+    raw = os.getenv("NETWATCH_PORT", "").strip()
+    return int(raw) if raw else DEFAULT_BACKEND_PORT
+
+
+def default_cors_origins() -> list:
+    """Browser origins allowed when NETWATCH_CORS_ORIGINS is not set.
+
+    The Vite dev server, plus the backend itself on its effective port, because
+    the backend serves the built dashboard in production.
+    """
+    return [
+        f"http://localhost:{DEV_FRONTEND_PORT}",
+        f"http://127.0.0.1:{DEV_FRONTEND_PORT}",
+        f"http://localhost:{backend_port()}",
+        f"http://127.0.0.1:{backend_port()}",
+    ]
+
+
 # The production database when NETWATCH_DATABASE_URL does not name another one.
 PRODUCTION_DEFAULT_DATABASE_URL = f"sqlite:///{BASE_DIR}/database/netwatch.db"
 
@@ -234,10 +259,10 @@ class Settings:
     SSL_CERTFILE: str = ""
     SSL_KEYFILE: str = ""
     CORS_ORIGINS: list = [
-        "http://localhost:5470",
-        "http://127.0.0.1:5470",
-        "http://localhost:8470",
-        "http://127.0.0.1:8470",
+        f"http://localhost:{DEV_FRONTEND_PORT}",
+        f"http://127.0.0.1:{DEV_FRONTEND_PORT}",
+        f"http://localhost:{DEFAULT_BACKEND_PORT}",
+        f"http://127.0.0.1:{DEFAULT_BACKEND_PORT}",
     ]
     WS_MAX_CLIENTS: int = 20
     # Proxies whose X-Forwarded-For entries are believed (addresses or networks).
@@ -313,12 +338,7 @@ class Settings:
         if cors_raw.strip():
             self.CORS_ORIGINS = [orig.strip() for orig in cors_raw.split(",") if orig.strip()]
         else:
-            self.CORS_ORIGINS = [
-                "http://localhost:5470",
-                "http://127.0.0.1:5470",
-                "http://localhost:8470",
-                "http://127.0.0.1:8470",
-            ]
+            self.CORS_ORIGINS = default_cors_origins()
 
         self.WS_MAX_CLIENTS = int(os.getenv("WS_MAX_CLIENTS", "20"))
 
