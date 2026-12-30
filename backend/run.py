@@ -24,7 +24,7 @@ import os
 
 import uvicorn
 
-from backend.core.config import _env_bool, settings
+from backend.core.config import _env_bool, backend_port, settings
 
 ALLOW_PLAINTEXT_NETWORK = "NETWATCH_ALLOW_PLAINTEXT_NETWORK"
 
@@ -80,7 +80,7 @@ def main(reload: bool = False) -> None:
     uvicorn.run(
         "backend.main:app",
         host=host,
-        port=int(os.getenv("NETWATCH_PORT", "").strip() or "8470"),
+        port=backend_port(),
         # Single-worker is a hard requirement for the in-process state backend.
         workers=1,
         reload=reload,
